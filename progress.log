@@ -7,6 +7,33 @@
 
 ---
 
+## 2026-12-01 10:46 - Thêm NaN Handling Vào Notebook 01
+**Hành động:** Fix lỗi "Input X contains NaN" khi train KNN
+**Files:**
+- Modified: notebooks/01_lightad_benchmark.ipynb
+- Created: scripts/add_nan_handling.py
+**Vấn đề:**
+- Lỗi: "ValueError: Input X contains NaN. KNeighborsClassifier does not accept missing values"
+- Nguyên nhân: Dữ liệu từ Event_occurrence_matrix.csv có NaN values
+- Xảy ra khi: KNN clf.fit(X_train, y_train)
+**Giải pháp:**
+- Thêm cell NaN handling ngay sau khi load data
+- Check NaN trong X_train, X_val, X_test
+- Fill NaN = 0.0 (missing events = 0 occurrences)
+- Sử dụng np.nan_to_num(X, nan=0.0)
+**Code thêm vào:**
+```python
+nan_train = np.isnan(X_train).sum()
+if nan_train + nan_val + nan_test > 0:
+    X_train = np.nan_to_num(X_train, nan=0.0)
+    X_val = np.nan_to_num(X_val, nan=0.0)
+    X_test = np.nan_to_num(X_test, nan=0.0)
+```
+**Trạng thái:** ✅ Hoàn thành - Cell đã insert vào position 6
+**Tiếp theo:** User commit & push, re-run notebook trên Kaggle
+
+---
+
 ## 2026-12-01 10:42 - Sửa Lỗi KNN drop_duplicate() Trong LightAD
 **Hành động:** Fix lỗi ValueError khi chạy KNN trên Kaggle
 **Files:**
