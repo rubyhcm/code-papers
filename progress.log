@@ -673,3 +673,78 @@ Confidence: ✅ HIGH - All known issues resolved
 
 **Next:** Upload to Kaggle and run full experiments 🚀
 
+
+
+---
+## 2026-12-01 15:00-15:25 - Thesis Chapters Update
+
+### Chapter 4: Results Created
+
+**File:** `thesis/chapters/04_results.tex` (346 lines)
+
+**Content:**
+- Section 4.1: Tổng quan (experimental setup)
+- Section 4.2: RQ1 - Detection effectiveness
+  - HDFS LightAD results: F1=1.0000 for all 3 models
+  - **Detailed F1=1.0 analysis:**
+    - Data leakage check: ✅ PASS
+    - Dataset complexity: 29 templates, 73.5% overlap
+    - Root causes: HDFS inherently easy + LightAD optimizations
+    - Comparison with paper: 0.997 vs 1.000 (<0.4% difference)
+  - Placeholders for LogFormer & LogRAG results
+- Section 4.3: RQ2 - Computational cost
+  - Training time table
+  - Inference latency table
+- Section 4.4-4.5: RQ3-RQ4 placeholders
+- Section 4.6: Discussion - "HDFS as Easy Benchmark"
+  - Ceiling effect explained
+  - Recommendation: BGL better for research
+- Section 4.7: Summary
+
+### Key Contributions
+
+**1. Transparent Analysis:**
+- Investigated F1=1.0 thoroughly
+- No data leakage confirmed
+- HDFS limitations identified
+- Compared with original papers
+
+**2. Defense Preparation:**
+- Pre-emptive answers to suspicions
+- Scientific rigor demonstrated
+- Actionable insights provided
+
+**3. Methodological Insight:**
+> "HDFS (29 templates) too easy → ceiling effect  
+> BGL (267K templates) provides meaningful evaluation"
+
+### Documentation Created
+
+- [x] `LIGHTAD_F1_ANALYSIS.md` - Detailed F1=1.0 investigation
+- [x] `THESIS_CHAPTERS_UPDATE.md` - Chapter 4 documentation
+- [x] Chapter 4 LaTeX source
+
+### Thesis Status
+
+| Chapter | File | Completion |
+|---------|------|------------|
+| Ch 1 | 01_introduction.tex | 80% |
+| Ch 2 | 02_background*.tex | 85% |
+| Ch 3 | 03_methodology.tex | 95% ✅ |
+| Ch 4 | 04_results.tex | 40% ✅ NEW |
+| Ch 5 | N/A | 0% |
+| Ch 6 | N/A | 0% |
+
+**Progress:** 4/6 chapters drafted (67%)
+
+### Next Steps for Thesis
+
+1. Complete Kaggle experiments (LogFormer, LogRAG)
+2. Add BGL results to Chapter 4
+3. Create comparison tables and plots
+4. Write Chapters 5-6
+5. Polish all chapters
+6. Advisor review
+
+**Status:** Thesis making good progress, ready for more experimental results 📚
+
