@@ -35,15 +35,63 @@ code-papers/
 ├── scripts/
 │   ├── preprocess_hdfs_unified.py    # ✅ Generate HDFS splits
 │   ├── preprocess_bgl_unified.py     # ✅ Generate BGL splits
+│   ├── unified_preprocessing_template.py  # 📝 Template class
 │   ├── update_notebook_01.py         # ✅ Auto-update NB01
 │   ├── update_notebook_02.py         # ✅ Auto-update NB02
 │   └── update_notebook_03.py         # ✅ Auto-update NB03
 ├── methodology/
-│   └── UNIFIED_METHODOLOGY.md        # 📖 Main protocol (20K)
+│   ├── UNIFIED_METHODOLOGY.md           # 📖 Main protocol (20K)
+│   ├── UNIFIED_DATA_PREPROCESSING.md    # 📖 Preprocessing details (13K)
+│   ├── PREPROCESSING_COMPARISON.md      # 📖 Compare 3 papers (25K)
+│   ├── PREPROCESSING_README.md          # 📖 Quick start guide (10K)
+│   └── PREPROCESSING_SUMMARY_VI.md      # 📖 Tóm tắt tiếng Việt (20K)
 ├── LightAD/              # Paper implementation
 ├── LogFormer/            # Paper implementation
 └── LogRAG/               # Paper implementation
 ```
+
+---
+
+## 🔧 Unified Preprocessing Pipeline
+
+### Why Unified Preprocessing?
+
+**Problem:** Each paper uses different preprocessing:
+- LightAD: Manual regex, 80/20 split (no validation, no seed)
+- LogFormer: Drain parser, unclear split ratio
+- LogRAG: Aggressive text cleaning, minimal validation
+
+➡️ **Can't compare fairly** because test sets are different!
+
+**Solution:** 4-stage unified pipeline:
+
+```
+Raw Logs → [1] Parsing → [2] Grouping → [3] Splitting → [4] Vectorization
+           (Drain)       (Session)      (Train/Val/Test)  (Method-specific)
+```
+
+**Key principle:**
+- Stages 1-3: **UNIFIED** for all methods → Same test set
+- Stage 4: **Method-specific** → Respect each method's approach
+
+### Pipeline Details
+
+| Stage | HDFS | BGL | Common |
+|-------|------|-----|--------|
+| **1. Parsing** | Drain (depth=4, st=0.5) | Drain (depth=4, st=0.5) | ✅ Same |
+| **2. Grouping** | BlockId grouping | 20s sliding window (10s step) | ✅ Same strategy |
+| **3. Splitting** | 80/10/10 stratified (seed=42) | 70/15/15 chronological | ✅ Same seed |
+| **4. Vectorization** | Count / DistilBERT / BERT | Method-specific | ❌ Different |
+
+### Documentation
+
+| File | Purpose |
+|------|---------|
+| `PREPROCESSING_README.md` | Quick start guide |
+| `UNIFIED_DATA_PREPROCESSING.md` | Full pipeline implementation |
+| `PREPROCESSING_COMPARISON.md` | Compare 3 papers' original methods |
+| `PREPROCESSING_SUMMARY_VI.md` | Tóm tắt cho đề cương (tiếng Việt) |
+| `unified_preprocessing_template.py` | Python implementation |
 
 ---
 

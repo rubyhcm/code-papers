@@ -1,0 +1,76 @@
+% 4-stage Unified Preprocessing Pipeline
+% For thesis Chapter 3
+
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows,positioning,fit,backgrounds}
+
+\begin{document}
+
+\tikzstyle{stage} = [rectangle, rounded corners, minimum width=3cm, minimum height=1cm, text centered, draw=black, fill=blue!20, font=\bfseries]
+\tikzstyle{shared} = [rectangle, rounded corners, minimum width=3cm, minimum height=1cm, text centered, draw=black, fill=green!20, font=\bfseries]
+\tikzstyle{specific} = [rectangle, rounded corners, minimum width=2.5cm, minimum height=0.8cm, text centered, draw=black, fill=orange!20, font=\small]
+\tikzstyle{arrow} = [thick,->,>=stealth]
+\tikzstyle{data} = [rectangle, minimum width=2.5cm, minimum height=0.6cm, text centered, draw=black, fill=gray!10, font=\small\ttfamily]
+
+\begin{tikzpicture}[node distance=2cm]
+
+% Title
+\node[font=\Large\bfseries] at (0,6) {4-Stage Unified Preprocessing Pipeline};
+
+% Stage 1: Parsing (Shared)
+\node (stage1) [shared] at (0,4) {Stage 1: Parsing};
+\node (data1) [data, below=0.5cm of stage1] {Raw Logs};
+\node (config1) [font=\footnotesize, below=0.2cm of data1] {Drain: depth=4, st=0.5};
+
+% Stage 2: Grouping (Shared)
+\node (stage2) [shared, right=3cm of stage1] {Stage 2: Grouping};
+\node (data2) [data, below=0.5cm of stage2] {Event Sequences};
+\node (config2) [font=\footnotesize, below=0.2cm of data2, align=center] {HDFS: by BlockId\\BGL: 20s window};
+
+% Stage 3: Splitting (Shared)
+\node (stage3) [shared, below=3cm of stage1] {Stage 3: Splitting};
+\node (data3) [data, below=0.5cm of stage3] {Train/Val/Test};
+\node (config3) [font=\footnotesize, below=0.2cm of data3, align=center] {HDFS: 80/10/10\\BGL: 70/15/15};
+
+% Stage 4: Vectorization (Method-specific)
+\node (stage4) [stage, below=3cm of stage2] {Stage 4: Vectorization};
+
+% Three methods
+\node (lightad) [specific, below=1.2cm of stage4, xshift=-3cm] {LightAD\\Count Vector};
+\node (logformer) [specific, below=1.2cm of stage4] {LogFormer\\Tokens};
+\node (lograg) [specific, below=1.2cm of stage4, xshift=3cm] {LogRAG\\Embeddings};
+
+% Arrows
+\draw [arrow] (stage1) -- (stage2);
+\draw [arrow] (stage2) -- (stage3);
+\draw [arrow] (stage3) -- (stage4);
+\draw [arrow] (stage4) -- (lightad);
+\draw [arrow] (stage4) -- (logformer);
+\draw [arrow] (stage4) -- (lograg);
+
+% Annotations
+\node[font=\footnotesize\bfseries, text=green!60!black, left=0.3cm of stage1] {SHARED};
+\node[font=\footnotesize\bfseries, text=green!60!black, left=0.3cm of stage2] {SHARED};
+\node[font=\footnotesize\bfseries, text=green!60!black, left=0.3cm of stage3] {SHARED};
+\node[font=\footnotesize\bfseries, text=orange!60!black, left=0.3cm of stage4] {METHOD-SPECIFIC};
+
+% Key benefit box
+\node[draw=green!60!black, thick, rounded corners, fill=green!5, align=left, font=\footnotesize, text width=5cm] at (8,2) {
+    \textbf{Key Benefit:}\\[0.2cm]
+    Stages 1-3 shared\\
+    $\Rightarrow$ Same test set\\
+    $\Rightarrow$ Fair comparison\\[0.2cm]
+    Stage 4 method-specific\\
+    $\Rightarrow$ Respect original designs
+};
+
+% Background boxes
+\begin{pgfonlayer}{background}
+    \node[draw=green!60!black, thick, dashed, rounded corners, fit=(stage1)(stage2)(stage3), fill=green!3, inner sep=0.5cm] {};
+    \node[draw=orange!60!black, thick, dashed, rounded corners, fit=(stage4)(lightad)(logformer)(lograg), fill=orange!3, inner sep=0.5cm] {};
+\end{pgfonlayer}
+
+\end{tikzpicture}
+
+\end{document}

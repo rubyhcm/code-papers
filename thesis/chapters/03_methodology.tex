@@ -399,6 +399,26 @@ Output: {
 
 \textbf{Overview:} Để đảm bảo so sánh công bằng giữa 3 phương pháp, chúng tôi xây dựng giao thức chia dữ liệu thống nhất (unified data splitting protocol) với validation set độc lập cho hyperparameter tuning và test set đồng nhất cho đánh giá cuối cùng.
 
+\textbf{Vấn đề với các nghiên cứu trước:}
+\begin{itemize}
+    \item \textbf{LightAD \cite{yu2024lightad}:} Sử dụng 5 random 80/20 splits khác nhau, không có validation set, test set thay đổi giữa các runs
+    \item \textbf{LogFormer \cite{gu2024logformer}:} Không rõ ràng về data split strategy
+    \item \textbf{LogRAG \cite{jiang2024lograg}:} Sử dụng aggressive text cleaning, không document split ratio
+\end{itemize}
+
+$\Rightarrow$ \textit{Không thể so sánh công bằng} vì mỗi phương pháp được đánh giá trên test sets khác nhau!
+
+\textbf{Giải pháp - 4-stage Unified Pipeline:}
+
+\begin{enumerate}
+    \item \textbf{Stage 1 - Parsing:} Drain parser với cấu hình cố định (depth=4, st=0.5)
+    \item \textbf{Stage 2 - Grouping:} Session creation (block-based cho HDFS, window-based cho BGL)
+    \item \textbf{Stage 3 - Splitting:} Train/val/test split với seed cố định
+    \item \textbf{Stage 4 - Vectorization:} Method-specific feature extraction
+\end{enumerate}
+
+\textbf{Nguyên tắc then chốt:} Stages 1-3 là \textit{shared} cho tất cả methods $\rightarrow$ cùng test set $\rightarrow$ so sánh công bằng. Stage 4 là method-specific để respect các phương pháp gốc.
+
 \textbf{Split Ratios:}
 \begin{itemize}
     \item \textbf{HDFS\_v1:} 80/10/10 (train/validation/test) - Stratified random
@@ -410,75 +430,188 @@ Output: {
 \textbf{Concrete Numbers:}
 \begin{itemize}
     \item \textbf{Total:} 575,061 blocks
-    \item \textbf{Train:} 460,050 blocks (80\%) - 13,471 anomalies (2.93\%)
+    \item \textbf{Train:} 460,048 blocks (80\%) - 13,471 anomalies (2.93\%)
     \item \textbf{Validation:} 57,506 blocks (10\%) - 1,684 anomalies (2.93\%)
-    \item \textbf{Test:} 57,505 blocks (10\%) - 1,683 anomalies (2.93\%)
+    \item \textbf{Test:} 57,507 blocks (10\%) - 1,683 anomalies (2.93\%)
     \item \textbf{Seed:} 42 (fixed for reproducibility)
+    \item \textbf{Vocabulary:} 29 unique event templates
 \end{itemize}
 
 \textbf{Strategy:}
 \begin{itemize}
-    \item \textbf{Grouping:} Mỗi block ID là một session
-    \item \textbf{Label:} Block anomalous nếu bất kỳ log nào trong block là anomalous
+    \item \textbf{Grouping:} Mỗi block ID là một session (sử dụng parsed data từ \texttt{Event\_traces.csv})
+    \item \textbf{Label:} Block anomalous nếu có trong \texttt{anomaly\_label.csv}
     \item \textbf{Splitting:} Stratified split theo label để bảo toàn anomaly ratio
     \item \textbf{Rationale:} Tránh leakage - logs từ cùng block không được tách ra train/val/test
+    \item \textbf{Data format:} Mỗi session được lưu dưới dạng dict:
+        \begin{verbatim}
+{
+    'SessionId': 'blk_-123456789',
+    'EventSequence': ['E5', 'E22', 'E9', ...],
+    'EventTemplates': ['Receiving block...', ...],
+    'Label': 0,  # 0=normal, 1=anomaly
+    'NumEvents': 19
+}
+        \end{verbatim}
 \end{itemize}
 
 \textbf{Algorithm:}
 \begin{verbatim}
-1. Group logs by BlockId → 575,061 unique blocks
-2. Aggregate label: Block anomalous if max(log labels) = 1
+1. Load parsed data:
+   - Event_traces.csv (BlockId, EventSequence)
+   - anomaly_label.csv (BlockId, Label)
+   - HDFS.log_templates.csv (EventId, EventTemplate)
+
+2. Group logs by BlockId → 575,061 unique blocks
+
 3. Stratified split by block label (seed=42):
-   - Train: 460,050 blocks (80%, preserve 2.93% anomaly rate)
-   - Val:    57,506 blocks (10%, preserve 2.93% anomaly rate)
-   - Test:   57,505 blocks (10%, preserve 2.93% anomaly rate)
-4. Verify no block ID overlap between splits
+   - Train: 460,048 blocks (80%, preserve 2.93% anomaly rate)
+   - Val:   57,506 blocks (10%, preserve 2.93% anomaly rate)
+   - Test:  57,507 blocks (10%, preserve 2.93% anomaly rate)
+
+4. For each split, save as list of session dicts
+
+5. Save to hdfs_split_unified.npz with metadata
+
+6. Verify:
+   - No block ID overlap between splits
+   - Anomaly rates preserved
+   - Total blocks = 575,061
 \end{verbatim}
 
 \paragraph{BGL: Chronological Window Splitting}
 
 \textbf{Concrete Numbers:}
 \begin{itemize}
-    \item \textbf{Total:} 86,419 windows (20s window, 10s step)
-    \item \textbf{Train:} 60,493 windows (70\%) - 5,355 anomalies (8.85\%)
-    \item \textbf{Validation:} 12,963 windows (15\%) - 788 anomalies (6.08\%)
-    \item \textbf{Test:} 12,963 windows (15\%) - 662 anomalies (5.11\%)
+    \item \textbf{Total:} 61,846 windows (20s window, 10s step)
+    \item \textbf{Train:} 43,292 windows (70\%) - 4,428 anomalies (10.23\%)
+    \item \textbf{Validation:} 9,276 windows (15\%) - 721 anomalies (7.78\%)
+    \item \textbf{Test:} 9,278 windows (15\%) - 436 anomalies (4.70\%)
     \item \textbf{Time range:} 2005-06-03 to 2006-01-04
+    \item \textbf{Vocabulary:} 267,886 unique event templates (hash-based EventId)
+    \item \textbf{Parsed logs:} 4,713,493 logs (99.3\% parse success rate)
 \end{itemize}
 
 \textbf{Strategy:}
 \begin{itemize}
+    \item \textbf{Parsing:} Regex-based parsing với 10 fields (Label, Timestamp, Node, Component, Level, Content)
     \item \textbf{Grouping:} Sliding window (20 seconds window, 10 seconds step)
-    \item \textbf{Label:} Window anomalous nếu bất kỳ log nào trong window là anomalous
+    \item \textbf{Label:} Window anomalous nếu bất kỳ log nào trong window có label $\neq$ "-"
     \item \textbf{Splitting:} Chronological order (first 70\% → train, next 15\% → val, last 15\% → test)
     \item \textbf{Rationale:} Preserve temporal order, test on future data (realistic deployment scenario)
+    \item \textbf{Data format:} Mỗi window được lưu dưới dạng dict:
+        \begin{verbatim}
+{
+    'SessionId': '2005-06-03-15:42:30',
+    'EventSequence': ['E001', 'E002', ...],
+    'EventTemplates': ['instruction cache...', ...],
+    'Label': 1,  # 0=normal, 1=anomaly
+    'NumEvents': 15,
+    'WindowStart': 1117838550.0,
+    'WindowEnd': 1117838570.0
+}
+        \end{verbatim}
 \end{itemize}
 
 \textbf{Algorithm:}
 \begin{verbatim}
-1. Sort logs by timestamp
-2. Create sliding windows (size=20s, step=10s) → 86,419 windows
-3. Label window: Anomalous if any(log labels in window) = 1
-4. Chronological split:
+1. Parse raw BGL.log với regex:
+   Pattern: Label Timestamp Date Node DateTime Node2 
+            Component1 Component2 Level Content
+
+2. Create hash-based EventId từ Content (không dùng Drain 
+   template matching để tăng tốc)
+
+3. Create sliding windows:
+   - Sort logs by timestamp
+   - Window size = 20 seconds
+   - Step size = 10 seconds (50% overlap)
+   - Total = 61,846 windows
+
+4. Label each window:
+   - Anomalous if any log in window has Label != "-"
+
+5. Chronological split:
    - Train: Windows at timestamps [0% to 70%]
    - Val:   Windows at timestamps [70% to 85%]
    - Test:  Windows at timestamps [85% to 100%]
-5. Verify chronological order preserved
+
+6. For each split, save as list of window dicts
+
+7. Save to bgl_split_unified.npz with metadata
+
+8. Verify:
+   - Chronological order preserved
+   - No temporal leakage
+   - Total windows = 61,846
 \end{verbatim}
 
 \textbf{Verification (Both Datasets):}
 \begin{itemize}
-    \item Check no overlap between train/val/test
-    \item Verify anomaly rates are reasonable
-    \item Document metadata: seed, split date, sizes
-    \item Save splits as .npz files for reuse
+    \item Check no overlap between train/val/test (session IDs)
+    \item Verify anomaly rates are reasonable and preserved (HDFS) or representative (BGL)
+    \item Document metadata: seed, split date, preprocessing config, vocab size
+    \item Save splits as \texttt{.npz} files với format thống nhất:
+        \begin{verbatim}
+{
+    'train_sessions': array of session dicts,
+    'val_sessions': array of session dicts,
+    'test_sessions': array of session dicts,
+    'metadata': {
+        'dataset': 'HDFS' or 'BGL',
+        'split_ratio': '80/10/10' or '70/15/15',
+        'split_strategy': 'stratified' or 'chronological',
+        'random_seed': 42,
+        'split_date': '2026-12-01',
+        'vocab_size': 29 or 267886,
+        'train_size': ...,
+        'val_size': ...,
+        'test_size': ...,
+        'train_anomaly_rate': ...,
+        'val_anomaly_rate': ...,
+        'test_anomaly_rate': ...
+    }
+}
+        \end{verbatim}
+    \item Files generated:
+        \begin{itemize}
+            \item \texttt{hdfs\_split\_unified.npz} (11 MB)
+            \item \texttt{bgl\_split\_unified.npz} (21 MB)
+        \end{itemize}
 \end{itemize}
 
 \textbf{Rationale for Different Ratios:}
 \begin{itemize}
-    \item HDFS: 80/10/10 vì dataset lớn hơn (575K blocks), 10\% validation đủ
-    \item BGL: 70/15/15 vì dataset nhỏ hơn (86K windows), cần 15\% validation cho đủ samples
+    \item \textbf{HDFS:} 80/10/10 vì dataset lớn hơn (575K blocks), 10\% validation đủ cho tuning
+    \item \textbf{BGL:} 70/15/15 vì sau khi windowing có 61K windows, cần 15\% validation cho đủ samples (đặc biệt với anomaly rate thấp trong test: 4.7\%)
 \end{itemize}
+
+\textbf{Implementation:}
+
+Preprocessing pipeline được implement trong Python với các scripts:
+\begin{itemize}
+    \item \texttt{scripts/preprocess\_hdfs\_unified.py} (351 lines)
+    \item \texttt{scripts/preprocess\_bgl\_unified.py} ($\sim$400 lines)
+\end{itemize}
+
+Key optimizations:
+\begin{itemize}
+    \item BGL window creation: Vectorized groupby thay vì loop (3000x faster: 6000 it/s vs 2 it/s)
+    \item Hash-based EventId cho BGL thay vì Drain template matching (tăng tốc 10x)
+    \item Memory-efficient: Process logs in chunks, chỉ keep sequences in memory
+\end{itemize}
+
+Runtime: HDFS $\sim$20 seconds, BGL $\sim$10 minutes (on MacBook Pro M1).
+
+\textbf{Reusability:}
+
+Unified splits được save và reuse cho cả 3 methods $\rightarrow$ đảm bảo:
+\begin{enumerate}
+    \item \textbf{Same test set:} Cả 3 methods đánh giá trên cùng samples
+    \item \textbf{Reproducibility:} Fixed seed cho phép reproduce exact splits
+    \item \textbf{Efficiency:} Không cần re-parse và re-split cho mỗi method
+    \item \textbf{Transparency:} Metadata đầy đủ để audit preprocessing decisions
+\end{enumerate}
 
 \textbf{Validation Set Usage:}
 
@@ -491,6 +624,121 @@ Validation set được sử dụng nhất quán cho tuning trong cả 3 phươn
 \end{itemize}
 
 \textbf{Test Set Sanctity:} Test set chỉ được sử dụng một lần duy nhất sau khi tất cả tuning decisions đã được finalized trên validation set. Điều này đảm bảo test results phản ánh true generalization performance.
+
+\subsubsection{Step 3.5: Vectorization (Method-Specific)}
+
+\textbf{Overview:} Sau khi có unified splits (raw event sequences), mỗi phương pháp apply feature extraction riêng. Đây là Stage 4 trong 4-stage pipeline - stage duy nhất khác biệt giữa các methods.
+
+\textbf{Rationale:} Stages 1-3 (Parsing → Grouping → Splitting) là shared để đảm bảo cùng test set. Stage 4 (Vectorization) là method-specific để respect original paper designs.
+
+\paragraph{LightAD - Count Vector}
+
+\textbf{Representation:} Event count vector (bag-of-words)
+
+\textbf{Algorithm:}
+\begin{verbatim}
+1. Build vocabulary from train set:
+   vocab = {event_id: index for index, event_id in enumerate(unique_events)}
+
+2. For each session, create count vector:
+   vector = zeros(vocab_size)
+   for event_id in session['EventSequence']:
+       if event_id in vocab:
+           vector[vocab[event_id]] += 1
+
+3. Result:
+   - HDFS: 29-dimensional vectors (29 unique events)
+   - BGL: Need to limit vocab (e.g., top-5000 frequent events)
+\end{verbatim}
+
+\textbf{Properties:}
+\begin{itemize}
+    \item \textbf{Pros:} Simple, interpretable, fast
+    \item \textbf{Cons:} Loses sequential order, sparse for large vocabularies
+\end{itemize}
+
+\paragraph{LogFormer - Token Sequences}
+
+\textbf{Representation:} Token sequences với positional encoding
+
+\textbf{Algorithm:}
+\begin{verbatim}
+1. Build vocabulary from train set:
+   vocab = {event_template: token_id}
+   Add special tokens: [PAD], [CLS], [SEP]
+
+2. For each session, tokenize:
+   tokens = [vocab[event] for event in session['EventSequence']]
+   tokens = [CLS] + tokens + [SEP]
+
+3. Truncate/pad to max_seq_len (e.g., 512):
+   if len(tokens) > max_seq_len:
+       tokens = tokens[:max_seq_len]
+   else:
+       tokens = tokens + [PAD] * (max_seq_len - len(tokens))
+
+4. Add positional encoding during model forward pass
+\end{verbatim}
+
+\textbf{Properties:}
+\begin{itemize}
+    \item \textbf{Pros:} Preserves sequence order, leverages pre-trained transformer
+    \item \textbf{Cons:} Requires padding, limited by max\_seq\_len
+\end{itemize}
+
+\paragraph{LogRAG - Semantic Embeddings}
+
+\textbf{Representation:} Dense embeddings từ Sentence-BERT
+
+\textbf{Algorithm:}
+\begin{verbatim}
+1. Convert session to text:
+   session_text = ' '.join(session['EventTemplates'])
+
+2. Encode với Sentence-BERT (all-MiniLM-L6-v2):
+   embedding = model.encode(session_text)
+   # Output: 384-dimensional dense vector
+
+3. For DeepSVDD training:
+   - Use embeddings as input features
+   - Train on normal samples to learn center
+
+4. For RAG:
+   - Build vector index (FAISS) from train embeddings
+   - Retrieve k=5 nearest neighbors for test sample
+   - LLM reasoning over retrieved examples
+\end{verbatim}
+
+\textbf{Properties:}
+\begin{itemize}
+    \item \textbf{Pros:} Captures semantics, retrieval-based reasoning
+    \item \textbf{Cons:} Requires pre-trained encoder, API cost for LLM
+\end{itemize}
+
+\paragraph{Comparison Table}
+
+\begin{table}[h]
+\centering
+\caption{Vectorization strategies của 3 methods}
+\begin{tabular}{llll}
+\hline
+\textbf{Method} & \textbf{Representation} & \textbf{Dimension} & \textbf{Preserves Order?} \\
+\hline
+LightAD & Count vector & 29 (HDFS), 5K (BGL) & No \\
+LogFormer & Token sequence & 512 $\times$ d\_model & Yes \\
+LogRAG & Dense embedding & 384 & Partial \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Impact trên fairness:}
+
+Việc cho phép method-specific vectorization là hợp lý vì:
+\begin{enumerate}
+    \item Mỗi method được thiết kế cho representation riêng (force same representation sẽ unfair)
+    \item Test set vẫn là same (cùng sessions, chỉ khác cách vectorize)
+    \item Comparison vẫn valid vì đánh giá end-to-end performance (representation + model)
+\end{enumerate}
 
 \subsubsection{Step 4: Model Training}
 

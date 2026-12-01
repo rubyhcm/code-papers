@@ -1,235 +1,247 @@
-#!/usr/bin/env python3
 """
 Unified HDFS Preprocessing Script
 
-Following UNIFIED_METHODOLOGY.md protocol:
-- Load Event_occurrence_matrix.csv + anomaly_label.csv
-- Split 80/10/10 (train/val/test) stratified by label
-- Save to data/splits/hdfs_split.npz with fixed seed 42
+Generate unified splits from existing parsed data
+Input: Event_traces.csv + HDFS.log_templates.csv
+Output: hdfs_split.npz with raw sessions
 
-Output keys:
-  - X_train, y_train, block_ids_train (460,049 blocks)
-  - X_val, y_val, block_ids_val (57,506 blocks)
-  - X_test, y_test, block_ids_test (57,506 blocks)
-  - feature_type, random_seed, metadata
+Author: Ruby Nguyen
+Date: 2026-12-01
 """
 
-import os
-import sys
 import numpy as np
 import pandas as pd
+import ast
+from sklearn.model_selection import train_test_split
 from datetime import datetime
+from tqdm import tqdm
 
 # Paths
-DATA_DIR = 'data/raw/hdfs_v1/preprocessed'
-HDFS_MATRIX = os.path.join(DATA_DIR, 'Event_occurrence_matrix.csv')
-HDFS_LABEL = os.path.join(DATA_DIR, 'anomaly_label.csv')
-OUTPUT_DIR = 'data/splits'
-SEED = 42
+PARSED_DIR = 'data/raw/hdfs_v1/preprocessed'
+EVENT_TRACES_PATH = f'{PARSED_DIR}/Event_traces.csv'
+TEMPLATES_PATH = f'{PARSED_DIR}/HDFS.log_templates.csv'
+LABELS_PATH = f'{PARSED_DIR}/anomaly_label.csv'
+OUTPUT_PATH = 'data/splits/hdfs_split_unified.npz'
 
-def stratified_split(X, y, ids, test_size=0.2, random_state=42):
-    """Stratified split by UNIQUE Block IDs (not rows)"""
-    np.random.seed(random_state)
-    
-    # Group by Block ID and get labels
-    unique_ids = np.unique(ids)
-    
-    # Get label for each unique block (take majority vote if block appears multiple times)
-    id_labels = {}
-    for block_id in unique_ids:
-        block_mask = (ids == block_id)
-        # Take majority label for this block
-        block_label = int(y[block_mask].mean() > 0.5)
-        id_labels[block_id] = block_label
-    
-    # Separate normal and anomaly block IDs
-    normal_ids = [bid for bid, label in id_labels.items() if label == 0]
-    anomaly_ids = [bid for bid, label in id_labels.items() if label == 1]
-    
-    normal_ids = np.array(normal_ids)
-    anomaly_ids = np.array(anomaly_ids)
-    
-    # Shuffle each class
-    np.random.shuffle(normal_ids)
-    np.random.shuffle(anomaly_ids)
-    
-    # Split each class
-    n_test_normal = int(len(normal_ids) * test_size)
-    n_test_anomaly = int(len(anomaly_ids) * test_size)
-    
-    test_block_ids = set(list(normal_ids[:n_test_normal]) + list(anomaly_ids[:n_test_anomaly]))
-    train_block_ids = set(list(normal_ids[n_test_normal:]) + list(anomaly_ids[n_test_anomaly:]))
-    
-    # Create train/test masks based on block IDs
-    train_mask = np.array([bid in train_block_ids for bid in ids])
-    test_mask = np.array([bid in test_block_ids for bid in ids])
-    
-    # Extract rows
-    X_train = X[train_mask]
-    X_test = X[test_mask]
-    y_train = y[train_mask]
-    y_test = y[test_mask]
-    ids_train = ids[train_mask]
-    ids_test = ids[test_mask]
-    
-    return (X_train, X_test, y_train, y_test, ids_train, ids_test)
+# Config
+TRAIN_RATIO = 0.8
+VAL_RATIO = 0.1
+TEST_RATIO = 0.1
+RANDOM_SEED = 42
 
-def verify_file(path):
-    """Check if file exists and print size"""
-    if not os.path.exists(path):
-        print(f'ERROR: File not found: {path}')
-        return False
-    size_mb = os.path.getsize(path) / 1e6
-    print(f'  ✓ {os.path.basename(path)}: {size_mb:.1f} MB')
-    return True
+np.random.seed(RANDOM_SEED)
 
-def main():
-    print('='*70)
-    print('HDFS Unified Preprocessing')
-    print('='*70)
-    print(f'Date: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-    print(f'Seed: {SEED}')
-    print(f'Output: {OUTPUT_DIR}/hdfs_split.npz\n')
+def load_templates():
+    """Load event templates mapping"""
+    print("Loading event templates...")
+    df_templates = pd.read_csv(TEMPLATES_PATH)
     
-    # Create output dir
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    # Create mapping: EventId -> EventTemplate
+    event_to_template = dict(zip(df_templates['EventId'], df_templates['EventTemplate']))
     
-    # Verify input files
-    print('Verifying input files...')
-    if not verify_file(HDFS_MATRIX):
-        print('\nERROR: Event_occurrence_matrix.csv not found!')
-        print('Expected location:', HDFS_MATRIX)
-        print('\nPlease ensure HDFS data is in data/raw/hdfs_v1/preprocessed/')
-        sys.exit(1)
+    print(f"Loaded {len(event_to_template)} templates")
+    return event_to_template
+
+def load_and_process_traces(event_to_template):
+    """Load event traces and convert to sessions"""
+    print(f"\nLoading event traces from {EVENT_TRACES_PATH}...")
+    df_traces = pd.read_csv(EVENT_TRACES_PATH)
     
-    if not verify_file(HDFS_LABEL):
-        print('\nERROR: anomaly_label.csv not found!')
-        print('Expected location:', HDFS_LABEL)
-        sys.exit(1)
+    print(f"Loaded {len(df_traces)} blocks")
     
-    # Load data
-    print('\nLoading HDFS data...')
-    df_matrix = pd.read_csv(HDFS_MATRIX)
-    df_label = pd.read_csv(HDFS_LABEL)
+    # Load labels
+    print(f"Loading labels from {LABELS_PATH}...")
+    df_labels = pd.read_csv(LABELS_PATH)
+    label_dict = dict(zip(df_labels['BlockId'], df_labels['Label']))
+    print(f"Loaded {len(label_dict)} labels ({df_labels['Label'].value_counts().to_dict()})")
     
-    print(f'  Matrix shape: {df_matrix.shape}')
-    print(f'  Label shape:  {df_label.shape}')
-    
-    # Merge matrix and labels
-    print('\nMerging matrix with labels...')
-    if 'BlockId' in df_matrix.columns:
-        # Rename Label column in matrix to avoid conflict
-        if 'Label' in df_matrix.columns:
-            df_matrix = df_matrix.rename(columns={'Label': 'Label_old'})
+    # Process each block into session
+    sessions = []
+    for idx, row in tqdm(df_traces.iterrows(), total=len(df_traces), desc="Processing blocks"):
+        # Parse Features (event sequence)
+        try:
+            event_ids = ast.literal_eval(row['Features'])
+        except:
+            # Try alternative parsing
+            event_ids = row['Features'].strip('[]').replace('"', '').split(',')
         
-        df = df_matrix.merge(df_label, on='BlockId', how='inner')
-        feature_cols = [c for c in df_matrix.columns if c not in ['BlockId', 'Label_old']]
-        block_ids = df['BlockId'].values
-    else:
-        # Assume row correspondence
-        df = df_matrix.copy()
-        df['Label'] = df_label['Label'].values[:len(df)]
-        feature_cols = [c for c in df_matrix.columns if c != 'Label']
-        block_ids = np.arange(len(df))
+        # Convert EventIds to EventTemplates
+        event_templates = []
+        for eid in event_ids:
+            eid = eid.strip()
+            if eid in event_to_template:
+                event_templates.append(event_to_template[eid])
+            else:
+                print(f"Warning: Unknown EventId {eid}")
+                event_templates.append(f"UNKNOWN_{eid}")
+        
+        # Get label from label file (not from traces)
+        block_id = row['BlockId']
+        label = label_dict.get(block_id, 'Normal')
+        
+        # Create session dict
+        session = {
+            'SessionId': block_id,
+            'EventSequence': event_templates,
+            'EventIds': event_ids,
+            'Label': 1 if label == 'Anomaly' else 0,
+            'NumEvents': len(event_ids)
+        }
+        sessions.append(session)
     
-    print(f'  Merged shape: {df.shape}')
-    print(f'  Features: {len(feature_cols)}')
+    return pd.DataFrame(sessions)
+
+def split_data(sessions_df):
+    """Split sessions into train/val/test with stratification"""
+    print("\n" + "="*60)
+    print("Splitting data (80/10/10 stratified)")
+    print("="*60)
     
-    # Extract features and labels
-    X = df[feature_cols].values
-    y_raw = df['Label'].values
-    
-    # Convert labels: Normal → 0, Anomaly → 1
-    y = np.array([0 if str(v).strip().lower() == 'normal' else 1 for v in y_raw])
-    
-    print(f'\nData summary:')
-    print(f'  Total blocks: {len(X):,}')
-    print(f'  Feature dim:  {X.shape[1]}')
-    print(f'  Normal:       {(y == 0).sum():,} ({(y == 0).mean():.2%})')
-    print(f'  Anomaly:      {(y == 1).sum():,} ({(y == 1).mean():.2%})')
-    
-    # Split 80/10/10 stratified
-    print(f'\nSplitting data (80/10/10, seed={SEED})...')
-    
-    # Step 1: Split 80% train, 20% temp
-    X_train, X_temp, y_train, y_temp, ids_train, ids_temp = stratified_split(
-        X, y, block_ids, test_size=0.2, random_state=SEED
+    # First split: train vs (val + test)
+    train_df, temp_df = train_test_split(
+        sessions_df,
+        test_size=1 - TRAIN_RATIO,
+        stratify=sessions_df['Label'],
+        random_state=RANDOM_SEED
     )
     
-    # Step 2: Split temp into 50% val, 50% test (= 10% each of total)
-    X_val, X_test, y_val, y_test, ids_val, ids_test = stratified_split(
-        X_temp, y_temp, ids_temp, test_size=0.5, random_state=SEED
+    # Second split: val vs test
+    val_ratio_adjusted = VAL_RATIO / (VAL_RATIO + TEST_RATIO)
+    val_df, test_df = train_test_split(
+        temp_df,
+        test_size=1 - val_ratio_adjusted,
+        stratify=temp_df['Label'],
+        random_state=RANDOM_SEED
     )
     
-    # Print split statistics
-    print(f'\nSplit statistics:')
-    print(f'  Train: {len(X_train):,} blocks ({y_train.sum():,} anomalies, {y_train.mean():.4f} rate)')
-    print(f'  Val:   {len(X_val):,} blocks ({y_val.sum():,} anomalies, {y_val.mean():.4f} rate)')
-    print(f'  Test:  {len(X_test):,} blocks ({y_test.sum():,} anomalies, {y_test.mean():.4f} rate)')
+    # Print stats
+    print(f"\nTrain: {len(train_df):,} blocks ({train_df['Label'].mean():.2%} anomaly)")
+    print(f"Val:   {len(val_df):,} blocks ({val_df['Label'].mean():.2%} anomaly)")
+    print(f"Test:  {len(test_df):,} blocks ({test_df['Label'].mean():.2%} anomaly)")
     
     # Verify no overlap
-    train_ids_set = set(ids_train)
-    val_ids_set = set(ids_val)
-    test_ids_set = set(ids_test)
+    train_ids = set(train_df['SessionId'])
+    val_ids = set(val_df['SessionId'])
+    test_ids = set(test_df['SessionId'])
     
-    overlap_train_val = train_ids_set & val_ids_set
-    overlap_train_test = train_ids_set & test_ids_set
-    overlap_val_test = val_ids_set & test_ids_set
+    assert len(train_ids & val_ids) == 0, "Train/Val overlap detected!"
+    assert len(train_ids & test_ids) == 0, "Train/Test overlap detected!"
+    assert len(val_ids & test_ids) == 0, "Val/Test overlap detected!"
+    print("✓ No data leakage between splits")
     
-    if overlap_train_val or overlap_train_test or overlap_val_test:
-        print('\nERROR: Block ID overlap detected!')
-        print(f'  Train-Val overlap: {len(overlap_train_val)}')
-        print(f'  Train-Test overlap: {len(overlap_train_test)}')
-        print(f'  Val-Test overlap: {len(overlap_val_test)}')
-        sys.exit(1)
+    # Verify stratification
+    train_rate = train_df['Label'].mean()
+    val_rate = val_df['Label'].mean()
+    test_rate = test_df['Label'].mean()
     
-    print('  ✓ No block ID overlap detected')
+    assert abs(train_rate - val_rate) < 0.005, f"Stratification failed: train={train_rate:.3f}, val={val_rate:.3f}"
+    assert abs(train_rate - test_rate) < 0.005, f"Stratification failed: train={train_rate:.3f}, test={test_rate:.3f}"
+    print("✓ Stratification verified (rates within 0.5%)")
     
-    # Save to npz
-    output_path = os.path.join(OUTPUT_DIR, 'hdfs_split.npz')
-    print(f'\nSaving to {output_path}...')
+    return train_df, val_df, test_df
+
+def save_unified_split(train_df, val_df, test_df, event_to_template):
+    """Save to unified NPZ format"""
+    print("\n" + "="*60)
+    print(f"Saving unified split to {OUTPUT_PATH}")
+    print("="*60)
     
-    np.savez(
-        output_path,
-        # Train
-        X_train=X_train.astype('float32'),
-        y_train=y_train.astype('int32'),
-        block_ids_train=ids_train,
-        # Validation
-        X_val=X_val.astype('float32'),
-        y_val=y_val.astype('int32'),
-        block_ids_val=ids_val,
-        # Test
-        X_test=X_test.astype('float32'),
-        y_test=y_test.astype('int32'),
-        block_ids_test=ids_test,
-        # Metadata
-        feature_type='event_count',
-        random_seed=SEED,
-        n_features=X.shape[1],
-        total_blocks=len(X),
-        split_date=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    # Build vocabulary from train set
+    all_train_events = []
+    for seq in train_df['EventSequence']:
+        all_train_events.extend(seq)
+    vocabulary = sorted(list(set(all_train_events)))
+    
+    print(f"Vocabulary size: {len(vocabulary)} unique templates")
+    
+    # Convert to list of dicts (serializable)
+    def df_to_sessions(df):
+        sessions = []
+        for _, row in df.iterrows():
+            sessions.append({
+                'SessionId': row['SessionId'],
+                'EventSequence': row['EventSequence'],
+                'EventIds': row['EventIds'],
+                'Label': int(row['Label']),
+                'NumEvents': int(row['NumEvents'])
+            })
+        return sessions
+    
+    train_sessions = df_to_sessions(train_df)
+    val_sessions = df_to_sessions(val_df)
+    test_sessions = df_to_sessions(test_df)
+    
+    # Metadata
+    metadata = {
+        'dataset': 'hdfs',
+        'split_method': 'stratified_random',
+        'random_seed': RANDOM_SEED,
+        'train_ratio': TRAIN_RATIO,
+        'val_ratio': VAL_RATIO,
+        'test_ratio': TEST_RATIO,
+        'vocabulary': vocabulary,
+        'vocab_size': len(vocabulary),
+        'train_size': len(train_sessions),
+        'val_size': len(val_sessions),
+        'test_size': len(test_sessions),
+        'train_anomaly_rate': float(train_df['Label'].mean()),
+        'val_anomaly_rate': float(val_df['Label'].mean()),
+        'test_anomaly_rate': float(test_df['Label'].mean()),
+        'split_date': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'source_file': EVENT_TRACES_PATH,
+        'preprocessing': 'Drain (from original repo)'
+    }
+    
+    # Save
+    np.savez_compressed(
+        OUTPUT_PATH,
+        train_sessions=train_sessions,
+        val_sessions=val_sessions,
+        test_sessions=test_sessions,
+        metadata=metadata
     )
     
-    file_size = os.path.getsize(output_path) / 1e6
-    print(f'  ✓ Saved: {file_size:.1f} MB')
+    # Print summary
+    import os
+    file_size_mb = os.path.getsize(OUTPUT_PATH) / (1024 ** 2)
+    print(f"\n✓ Saved successfully ({file_size_mb:.1f} MB)")
     
-    # Verification
-    print('\nVerification:')
-    data = np.load(output_path, allow_pickle=True)
-    print(f'  Keys: {list(data.keys())}')
-    print(f'  X_train shape: {data["X_train"].shape}')
-    print(f'  X_val shape: {data["X_val"].shape}')
-    print(f'  X_test shape: {data["X_test"].shape}')
-    print(f'  Feature type: {data["feature_type"]}')
-    print(f'  Random seed: {data["random_seed"]}')
+    print("\nMetadata Summary:")
+    for key, value in metadata.items():
+        if key not in ['vocabulary']:
+            if isinstance(value, float):
+                if 'rate' in key:
+                    print(f"  {key}: {value:.2%}")
+                else:
+                    print(f"  {key}: {value:.4f}")
+            else:
+                print(f"  {key}: {value}")
+
+def main():
+    print("="*60)
+    print("HDFS Unified Preprocessing")
+    print("="*60)
     
-    print('\n' + '='*70)
-    print('SUCCESS - HDFS split ready for notebooks')
-    print('='*70)
-    print(f'File: {output_path}')
-    print(f'Size: {file_size:.1f} MB')
-    print(f'Usage: np.load("{output_path}", allow_pickle=True)')
+    # Step 1: Load templates
+    event_to_template = load_templates()
+    
+    # Step 2: Load and process traces
+    sessions_df = load_and_process_traces(event_to_template)
+    
+    # Step 3: Split data
+    train_df, val_df, test_df = split_data(sessions_df)
+    
+    # Step 4: Save unified split
+    save_unified_split(train_df, val_df, test_df, event_to_template)
+    
+    print("\n" + "="*60)
+    print("✅ HDFS preprocessing complete!")
+    print("="*60)
+    print(f"\nOutput: {OUTPUT_PATH}")
+    print("Next steps:")
+    print("  1. Run: python scripts/preprocess_bgl_unified.py")
+    print("  2. Upload both NPZ files to Kaggle")
+    print("  3. Update notebooks to load unified splits")
 
 if __name__ == '__main__':
     main()

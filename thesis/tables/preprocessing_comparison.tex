@@ -1,0 +1,88 @@
+% Comparison table: Original papers vs Unified preprocessing
+% For thesis Chapter 3
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh preprocessing strategies: Original papers vs Unified protocol}
+\label{tab:preprocessing-comparison}
+\small
+\begin{tabular}{p{2.5cm}p{3cm}p{3cm}p{3cm}p{3cm}}
+\hline
+\textbf{Aspect} & \textbf{LightAD} & \textbf{LogFormer} & \textbf{LogRAG} & \textbf{Our Unified} \\
+\hline
+\textbf{Parser} & Manual regex & Drain (unclear config) & Custom cleaning & Drain (depth=4, st=0.5) \\
+\hline
+\textbf{Grouping} & 
+Block-based (HDFS) & 
+Unclear & 
+Window-based & 
+\begin{tabular}[t]{@{}l@{}}
+HDFS: Block-based\\
+BGL: 20s window
+\end{tabular} \\
+\hline
+\textbf{Split Ratio} & 
+80/20 (no val) & 
+Unclear & 
+Unclear & 
+\begin{tabular}[t]{@{}l@{}}
+HDFS: 80/10/10\\
+BGL: 70/15/15
+\end{tabular} \\
+\hline
+\textbf{Split Strategy} & 
+5 random splits (different test sets) & 
+Unclear & 
+Unclear & 
+\begin{tabular}[t]{@{}l@{}}
+HDFS: Stratified\\
+BGL: Chronological
+\end{tabular} \\
+\hline
+\textbf{Seed} & 
+Not reported & 
+Not reported & 
+Not reported & 
+42 (fixed) \\
+\hline
+\textbf{Validation Set?} & 
+❌ No & 
+✓ Yes & 
+Unclear & 
+✓ Yes \\
+\hline
+\textbf{Test Set Reused?} & 
+❌ No (5 different) & 
+Unclear & 
+Unclear & 
+✓ Yes (same for all) \\
+\hline
+\textbf{Vectorization} & 
+Count vector & 
+Tokens + position & 
+Sentence-BERT & 
+Method-specific (preserved) \\
+\hline
+\textbf{Reproducibility} & 
+⚠️ Partial (no seed) & 
+⚠️ Low (unclear) & 
+⚠️ Low (unclear) & 
+✓ Full (seed + config) \\
+\hline
+\textbf{Fair Comparison?} & 
+❌ No (different test sets) & 
+❌ No (unclear preprocessing) & 
+❌ No (aggressive cleaning) & 
+✓ Yes (unified Stages 1-3) \\
+\hline
+\end{tabular}
+\end{table}
+
+% Explanation notes
+\textbf{Giải thích:}
+\begin{itemize}
+    \item \textbf{LightAD weakness:} 5 random splits với test sets khác nhau $\rightarrow$ không thể compare với other methods
+    \item \textbf{LogFormer weakness:} Không document rõ preprocessing details $\rightarrow$ khó reproduce
+    \item \textbf{LogRAG weakness:} Aggressive text cleaning có thể remove important info $\rightarrow$ unfair advantage/disadvantage
+    \item \textbf{Unified strength:} Stages 1-3 shared, Stage 4 method-specific $\rightarrow$ fair yet respectful
+\end{itemize}

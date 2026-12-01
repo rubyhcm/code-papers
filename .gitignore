@@ -14,3 +14,6 @@ data/splits/hdfs_split.npz
 data/.DS_Store
 progress.log
 .DS_Store
+data/splits/hdfs_split_unified.npz
+bgl_preprocessing.log
+data/splits/bgl_split_unified.npz

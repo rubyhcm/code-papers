@@ -1,252 +1,351 @@
-#!/usr/bin/env python3
 """
 Unified BGL Preprocessing Script
 
-Following UNIFIED_METHODOLOGY.md protocol:
-- Parse BGL.log into sessions (time windows)
-- Split 70/15/15 (train/val/test) chronologically
-- Save to data/splits/bgl_split.npz
+Generate unified splits from BGL raw log
+Input: BGL.log (raw)
+Output: bgl_split_unified.npz with raw sessions
 
-Window parameters:
-- Window size: 20 seconds
-- Step size: 10 seconds (sliding)
-
-Output keys:
-  - sessions_train, y_train (70%)
-  - sessions_val, y_val (15%)
-  - sessions_test, y_test (15%)
-  - window_size, step_size, metadata
+Author: Ruby Nguyen
+Date: 2026-12-01
 """
 
-import os
-import sys
 import numpy as np
 import pandas as pd
+import re
 from datetime import datetime, timedelta
+from tqdm import tqdm
 
 # Paths
-BGL_LOG = 'data/raw/bgl/BGL.log'
-OUTPUT_DIR = 'data/splits'
+RAW_LOG_PATH = 'data/raw/bgl/BGL.log'
+TEMPLATES_PATH = 'data/parsed/bgl_structured.jsonl.templates.json'
+OUTPUT_PATH = 'data/splits/bgl_split_unified.npz'
 
-# Windowing params (from paper)
+# Config
+TRAIN_RATIO = 0.7
+VAL_RATIO = 0.15
+TEST_RATIO = 0.15
 WINDOW_SIZE = 20  # seconds
 STEP_SIZE = 10    # seconds
+RANDOM_SEED = 42
 
-def parse_bgl_line(line):
-    """
-    Parse BGL log line format:
-    - <Label> <Timestamp> <Date> <Node> <Time> <NodeRepeat> <Type> <Component> <Level> <Content>
-    """
-    parts = line.strip().split(maxsplit=9)
-    if len(parts) < 10:
+np.random.seed(RANDOM_SEED)
+
+# BGL log format
+# Example: - 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.363779 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected
+LOG_PATTERN = re.compile(
+    r'^(\S+)\s+'         # Label (- or alert code)
+    r'(\d+)\s+'          # Unix timestamp
+    r'(\S+)\s+'          # Date (YYYY.MM.DD)
+    r'(\S+)\s+'          # Node
+    r'(\S+)\s+'          # Datetime (YYYY-MM-DD-HH.MM.SS.microsec)
+    r'(\S+)\s+'          # Node (repeat)
+    r'(\S+)\s+'          # Component1
+    r'(\S+)\s+'          # Component2
+    r'(\S+)\s+'          # Level
+    r'(.+)$'             # Content
+)
+
+def parse_bgl_log(log_line, debug=False):
+    """Parse a single BGL log line"""
+    match = LOG_PATTERN.match(log_line)
+    if not match:
+        if debug:
+            print(f"[DEBUG] No regex match for line: {log_line[:100]}...")
         return None
     
+    label, unix_ts, date_str, node1, datetime_str, node2, comp1, comp2, level, content = match.groups()
+    
+    if debug:
+        print(f"[DEBUG] Regex matched!")
+        print(f"  Label: {label}")
+        print(f"  UnixTS: {unix_ts}")
+        print(f"  DateTime: {datetime_str}")
+        print(f"  Content: {content[:50]}...")
+    
+    # Parse timestamp from datetime string (YYYY-MM-DD-HH.MM.SS.microsec)
     try:
-        # BGL format: Label | Timestamp(unix) | Date | Node | DateTime | Node | Type | Component | Level | Content
-        # Use column 4 (DateTime) as timestamp: "2005-06-03-15.42.50.363779"
-        datetime_str = parts[4]
-        return {
-            'Label': parts[0],
-            'Timestamp': datetime_str,  # Format: YYYY-MM-DD-HH.MM.SS.microseconds
-            'Node': parts[3],
-            'Content': parts[9]
-        }
-    except:
+        # Remove microseconds
+        datetime_clean = datetime_str.rsplit('.', 1)[0]
+        timestamp = datetime.strptime(datetime_clean, "%Y-%m-%d-%H.%M.%S")
+    except Exception as e:
+        if debug:
+            print(f"[DEBUG] Timestamp parse failed: {e}")
         return None
+    
+    return {
+        'Label': label,
+        'UnixTimestamp': int(unix_ts),
+        'Timestamp': timestamp,
+        'Node': node1,
+        'Component1': comp1,
+        'Component2': comp2,
+        'Level': level,
+        'Content': content.strip()
+    }
 
-def create_windows(df, window_size=20, step=10):
-    """Create sliding time windows from logs"""
-    print(f'\nCreating windows (size={window_size}s, step={step}s)...')
+def load_templates():
+    """Load event templates if available"""
+    import json
+    try:
+        with open(TEMPLATES_PATH, 'r') as f:
+            templates = json.load(f)
+        
+        # templates is a list of {EventId, EventTemplate, Occurrences}
+        template_dict = {t['EventTemplate']: t['EventId'] for t in templates}
+        print(f"Loaded {len(template_dict)} templates")
+        return template_dict
+    except Exception as e:
+        print(f"Templates file error: {e}")
+        print("Will use raw content")
+        return {}
+
+def simple_template_match(content, template_dict):
+    """Simple template matching (exact match on cleaned content)"""
+    # For now, skip template matching to speed up - use EventId based on hash
+    # TODO: Implement efficient template matching if needed
+    event_id = f"E_{abs(hash(content)) % 10000}"
+    return event_id, content
+
+def load_and_parse_logs():
+    """Load and parse BGL logs"""
+    print(f"\nLoading BGL logs from {RAW_LOG_PATH}...")
+    print("This may take a few minutes (709 MB file)...")
     
-    # BGL datetime format: "2005-06-03-15.42.50.363779"
-    # Convert to: "2005-06-03 15:42:50.363779"
-    def parse_bgl_timestamp(ts):
-        try:
-            # Split at first 3 dashes to get date part, then replace dots with colons
-            parts = ts.split('-')
-            if len(parts) >= 4:
-                date_part = '-'.join(parts[:3])  # 2005-06-03
-                time_part = '-'.join(parts[3:])   # 15.42.50.363779
-                time_part = time_part.replace('.', ':', 2)  # 15:42:50.363779
-                return pd.to_datetime(f'{date_part} {time_part}')
-        except:
-            pass
-        return pd.NaT
+    template_dict = load_templates()
     
-    df['Timestamp'] = df['Timestamp'].apply(parse_bgl_timestamp)
-    df = df.dropna(subset=['Timestamp'])
+    logs = []
+    parse_errors = 0
+    debug_first_n = 10
+    
+    with open(RAW_LOG_PATH, 'r', encoding='utf-8', errors='ignore') as f:
+        for line_num, line in enumerate(tqdm(f, desc="Parsing logs")):
+            # Debug first 10 lines
+            is_debug = line_num < debug_first_n
+            if is_debug:
+                print(f"\n[DEBUG] Line {line_num}: {line.strip()[:150]}")
+            
+            if line_num % 100000 == 0 and line_num > 0:
+                print(f"\rParsed {line_num:,} lines, {len(logs):,} valid logs, {parse_errors} errors", end='')
+            
+            parsed = parse_bgl_log(line.strip(), debug=is_debug)
+            if parsed:
+                try:
+                    # Match template
+                    if template_dict:
+                        event_id, event_template = simple_template_match(parsed['Content'], template_dict)
+                    else:
+                        event_id = 'E_RAW'
+                        event_template = parsed['Content']
+                    
+                    logs.append({
+                        'Timestamp': parsed['Timestamp'],
+                        'EventId': event_id,
+                        'EventTemplate': event_template,
+                        'Label': parsed['Label'],
+                        'Content': parsed['Content']
+                    })
+                except Exception as e:
+                    if is_debug:
+                        print(f"[DEBUG] Exception in adding log: {e}")
+                    parse_errors += 1
+            else:
+                parse_errors += 1
+    
+    print(f"\n\nTotal parsed: {len(logs):,} logs")
+    print(f"Parse errors: {parse_errors}")
+    
+    return pd.DataFrame(logs)
+
+def create_time_windows(df):
+    """Create sliding time windows (optimized)"""
+    print("\n" + "="*60)
+    print(f"Creating time windows ({WINDOW_SIZE}s size, {STEP_SIZE}s step)")
+    print("="*60)
+    
+    # Sort by timestamp
     df = df.sort_values('Timestamp').reset_index(drop=True)
     
-    print(f'  Time range: {df["Timestamp"].min()} to {df["Timestamp"].max()}')
+    print(f"Time range: {df['Timestamp'].min()} to {df['Timestamp'].max()}")
+    print(f"Total logs: {len(df):,}")
     
-    windows = []
+    # Assign each log to window buckets (vectorized)
     start_time = df['Timestamp'].min()
     end_time = df['Timestamp'].max()
     
-    current_time = start_time
-    window_count = 0
+    # Calculate window indices for each log
+    df['TimeDelta'] = (df['Timestamp'] - start_time).dt.total_seconds()
+    df['WindowStart'] = (df['TimeDelta'] // STEP_SIZE).astype(int)
     
-    while current_time < end_time:
-        window_end = current_time + timedelta(seconds=window_size)
+    # Group by window start index
+    print("\nGrouping logs into windows...")
+    windows = []
+    
+    for window_start_idx, window_logs in tqdm(df.groupby('WindowStart'), desc='Creating windows'):
+        window_start_time = start_time + timedelta(seconds=window_start_idx * STEP_SIZE)
+        window_end_time = window_start_time + timedelta(seconds=WINDOW_SIZE)
         
-        # Get logs in this window
-        mask = (df['Timestamp'] >= current_time) & (df['Timestamp'] < window_end)
-        window_logs = df[mask]
+        # Filter logs within actual window bounds (handle overlap for sliding windows)
+        mask = (window_logs['Timestamp'] >= window_start_time) & \
+               (window_logs['Timestamp'] < window_end_time)
+        filtered_logs = window_logs[mask]
         
-        if len(window_logs) > 0:
-            # Window is anomalous if ANY log has non-'-' label
-            is_anomaly = (window_logs['Label'] != '-').any()
+        if len(filtered_logs) > 0:
+            is_anomaly = (filtered_logs['Label'] != '-').any()
             
             windows.append({
-                'start': current_time,
-                'end': window_end,
-                'logs': window_logs['Content'].tolist(),
-                'label': 1 if is_anomaly else 0
+                'WindowId': len(windows),
+                'StartTime': window_start_time,
+                'EndTime': window_end_time,
+                'EventSequence': filtered_logs['EventTemplate'].tolist(),
+                'EventIds': filtered_logs['EventId'].tolist(),
+                'Label': 1 if is_anomaly else 0,
+                'NumEvents': len(filtered_logs)
             })
-            
-            window_count += 1
-            if window_count % 100000 == 0:
-                print(f'    {window_count:,} windows created...')
-        
-        current_time += timedelta(seconds=step)
     
-    print(f'  Total windows: {len(windows):,}')
-    return windows
+    windows_df = pd.DataFrame(windows)
+    
+    print(f"\nCreated {len(windows_df):,} windows")
+    print(f"Anomaly rate: {windows_df['Label'].mean():.2%}")
+    print(f"Avg events/window: {windows_df['NumEvents'].mean():.1f}")
+    print(f"Min/Max events: {windows_df['NumEvents'].min()}/{windows_df['NumEvents'].max()}")
+    
+    return windows_df
 
-def main():
-    print('='*70)
-    print('BGL Unified Preprocessing')
-    print('='*70)
-    print(f'Date: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-    print(f'Window: {WINDOW_SIZE}s, Step: {STEP_SIZE}s')
-    print(f'Output: {OUTPUT_DIR}/bgl_split.npz\n')
+def split_chronological(windows_df):
+    """Split windows chronologically"""
+    print("\n" + "="*60)
+    print(f"Splitting data ({TRAIN_RATIO:.0%}/{VAL_RATIO:.0%}/{TEST_RATIO:.0%} chronological)")
+    print("="*60)
     
-    # Create output dir
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    # Already sorted by time
+    n_total = len(windows_df)
+    n_train = int(TRAIN_RATIO * n_total)
+    n_val = int(VAL_RATIO * n_total)
     
-    # Verify input file
-    print('Verifying input file...')
-    if not os.path.exists(BGL_LOG):
-        print(f'\nERROR: BGL.log not found!')
-        print(f'Expected location: {BGL_LOG}')
-        print('\nPlease ensure BGL data is in data/raw/bgl/')
-        sys.exit(1)
+    train_df = windows_df.iloc[:n_train].copy()
+    val_df = windows_df.iloc[n_train:n_train+n_val].copy()
+    test_df = windows_df.iloc[n_train+n_val:].copy()
     
-    file_size = os.path.getsize(BGL_LOG) / 1e6
-    print(f'  ✓ BGL.log: {file_size:.1f} MB')
+    # Print stats
+    print(f"\nTrain: {len(train_df):,} windows ({train_df['Label'].mean():.2%} anomaly)")
+    print(f"Val:   {len(val_df):,} windows ({val_df['Label'].mean():.2%} anomaly)")
+    print(f"Test:  {len(test_df):,} windows ({test_df['Label'].mean():.2%} anomaly)")
     
-    # Parse BGL.log
-    print('\nParsing BGL.log...')
-    logs = []
-    line_count = 0
+    # Verify temporal ordering
+    assert train_df['StartTime'].max() <= val_df['StartTime'].min(), \
+        "Train/Val temporal overlap!"
+    assert val_df['StartTime'].max() <= test_df['StartTime'].min(), \
+        "Val/Test temporal overlap!"
+    print("✓ Temporal ordering verified")
     
-    with open(BGL_LOG, 'rb') as f:
-        for raw in f:
-            line_count += 1
-            if line_count % 1_000_000 == 0:
-                print(f'    {line_count:,} lines processed...')
-            
-            try:
-                line = raw.decode('utf-8', errors='ignore')
-                parsed = parse_bgl_line(line)
-                if parsed:
-                    logs.append(parsed)
-            except:
-                continue
+    return train_df, val_df, test_df
+
+def save_unified_split(train_df, val_df, test_df):
+    """Save to unified NPZ format"""
+    print("\n" + "="*60)
+    print(f"Saving unified split to {OUTPUT_PATH}")
+    print("="*60)
     
-    print(f'\n  Total lines read: {line_count:,}')
-    print(f'  Valid logs parsed: {len(logs):,}')
+    # Build vocabulary from train set
+    all_train_events = []
+    for seq in train_df['EventSequence']:
+        all_train_events.extend(seq)
+    vocabulary = sorted(list(set(all_train_events)))
     
-    df = pd.DataFrame(logs)
-    anomaly_rate = (df['Label'] != '-').mean()
-    print(f'  Anomaly rate: {anomaly_rate:.4f}')
+    print(f"Vocabulary size: {len(vocabulary)} unique templates")
     
-    # Create windows
-    windows = create_windows(df, WINDOW_SIZE, STEP_SIZE)
+    # Convert to list of dicts
+    def df_to_sessions(df):
+        sessions = []
+        for _, row in df.iterrows():
+            sessions.append({
+                'SessionId': f"window_{row['WindowId']}",
+                'StartTime': str(row['StartTime']),
+                'EndTime': str(row['EndTime']),
+                'EventSequence': row['EventSequence'],
+                'EventIds': row['EventIds'],
+                'Label': int(row['Label']),
+                'NumEvents': int(row['NumEvents'])
+            })
+        return sessions
     
-    # Convert to arrays
-    sessions = [w['logs'] for w in windows]
-    labels = np.array([w['label'] for w in windows], dtype='int32')
-    timestamps = np.array([w['start'].timestamp() for w in windows])
+    train_sessions = df_to_sessions(train_df)
+    val_sessions = df_to_sessions(val_df)
+    test_sessions = df_to_sessions(test_df)
     
-    window_anomaly_rate = labels.mean()
-    print(f'  Window anomaly rate: {window_anomaly_rate:.4f}')
+    # Metadata
+    metadata = {
+        'dataset': 'bgl',
+        'split_method': 'chronological',
+        'random_seed': RANDOM_SEED,
+        'train_ratio': TRAIN_RATIO,
+        'val_ratio': VAL_RATIO,
+        'test_ratio': TEST_RATIO,
+        'window_size': WINDOW_SIZE,
+        'step_size': STEP_SIZE,
+        'vocabulary': vocabulary,
+        'vocab_size': len(vocabulary),
+        'train_size': len(train_sessions),
+        'val_size': len(val_sessions),
+        'test_size': len(test_sessions),
+        'train_anomaly_rate': float(train_df['Label'].mean()),
+        'val_anomaly_rate': float(val_df['Label'].mean()),
+        'test_anomaly_rate': float(test_df['Label'].mean()),
+        'split_date': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'source_file': RAW_LOG_PATH,
+        'preprocessing': 'Simple template matching'
+    }
     
-    # Chronological split (70/15/15)
-    print(f'\nSplitting chronologically (70/15/15)...')
-    n = len(sessions)
-    train_end = int(0.70 * n)
-    val_end = int(0.85 * n)
-    
-    sessions_train = sessions[:train_end]
-    y_train = labels[:train_end]
-    timestamps_train = timestamps[:train_end]
-    
-    sessions_val = sessions[train_end:val_end]
-    y_val = labels[train_end:val_end]
-    timestamps_val = timestamps[train_end:val_end]
-    
-    sessions_test = sessions[val_end:]
-    y_test = labels[val_end:]
-    timestamps_test = timestamps[val_end:]
-    
-    print(f'\nSplit statistics:')
-    print(f'  Train: {len(sessions_train):,} windows ({y_train.sum():,} anomalies, {y_train.mean():.4f} rate)')
-    print(f'  Val:   {len(sessions_val):,} windows ({y_val.sum():,} anomalies, {y_val.mean():.4f} rate)')
-    print(f'  Test:  {len(sessions_test):,} windows ({y_test.sum():,} anomalies, {y_test.mean():.4f} rate)')
-    
-    # Verify temporal order (no overlap)
-    if timestamps_train.max() >= timestamps_val.min():
-        print('\nWARNING: Train/Val temporal overlap detected!')
-    if timestamps_val.max() >= timestamps_test.min():
-        print('\nWARNING: Val/Test temporal overlap detected!')
-    
-    print('  ✓ Chronological order verified')
-    
-    # Save to npz
-    output_path = os.path.join(OUTPUT_DIR, 'bgl_split.npz')
-    print(f'\nSaving to {output_path}...')
-    
-    np.savez(
-        output_path,
-        # Train
-        sessions_train=np.array(sessions_train, dtype=object),
-        y_train=y_train,
-        timestamps_train=timestamps_train,
-        # Validation
-        sessions_val=np.array(sessions_val, dtype=object),
-        y_val=y_val,
-        timestamps_val=timestamps_val,
-        # Test
-        sessions_test=np.array(sessions_test, dtype=object),
-        y_test=y_test,
-        timestamps_test=timestamps_test,
-        # Metadata
-        window_size=WINDOW_SIZE,
-        step_size=STEP_SIZE,
-        total_windows=n,
-        split_date=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    # Save
+    np.savez_compressed(
+        OUTPUT_PATH,
+        train_sessions=train_sessions,
+        val_sessions=val_sessions,
+        test_sessions=test_sessions,
+        metadata=metadata
     )
     
-    file_size = os.path.getsize(output_path) / 1e6
-    print(f'  ✓ Saved: {file_size:.1f} MB')
+    # Print summary
+    import os
+    file_size_mb = os.path.getsize(OUTPUT_PATH) / (1024 ** 2)
+    print(f"\n✓ Saved successfully ({file_size_mb:.1f} MB)")
     
-    # Verification
-    print('\nVerification:')
-    data = np.load(output_path, allow_pickle=True)
-    print(f'  Keys: {list(data.keys())}')
-    print(f'  sessions_train: {len(data["sessions_train"])} windows')
-    print(f'  sessions_val: {len(data["sessions_val"])} windows')
-    print(f'  sessions_test: {len(data["sessions_test"])} windows')
-    print(f'  Window size: {data["window_size"]}s')
-    print(f'  Step size: {data["step_size"]}s')
+    print("\nMetadata Summary:")
+    for key, value in metadata.items():
+        if key not in ['vocabulary']:
+            if isinstance(value, float):
+                if 'rate' in key:
+                    print(f"  {key}: {value:.2%}")
+                else:
+                    print(f"  {key}: {value:.4f}")
+            else:
+                print(f"  {key}: {value}")
+
+def main():
+    print("="*60)
+    print("BGL Unified Preprocessing")
+    print("="*60)
     
-    print('\n' + '='*70)
-    print('SUCCESS - BGL split ready for notebooks')
-    print('='*70)
-    print(f'File: {output_path}')
-    print(f'Size: {file_size:.1f} MB')
-    print(f'Usage: np.load("{output_path}", allow_pickle=True)')
+    # Step 1: Load and parse logs
+    df_logs = load_and_parse_logs()
+    
+    # Step 2: Create time windows
+    windows_df = create_time_windows(df_logs)
+    
+    # Step 3: Split chronologically
+    train_df, val_df, test_df = split_chronological(windows_df)
+    
+    # Step 4: Save unified split
+    save_unified_split(train_df, val_df, test_df)
+    
+    print("\n" + "="*60)
+    print("✅ BGL preprocessing complete!")
+    print("="*60)
+    print(f"\nOutput: {OUTPUT_PATH}")
+    print("Next steps:")
+    print("  1. Upload both hdfs_split_unified.npz and bgl_split_unified.npz to Kaggle")
+    print("  2. Update notebooks to load unified splits")
+    print("  3. Test all 3 notebooks on Kaggle")
 
 if __name__ == '__main__':
     main()
