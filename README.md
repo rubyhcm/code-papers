@@ -228,5 +228,5 @@ LogRAG/README.md                            # LogRAG implementation
 
 ---
 
-**Last updated:** 2026-11-30  
-**Status:** Ready for Kaggle testing 🚀
+**Last updated:** 2026-12-01  
+**Status:** Notebook 02 fixed, ready for re-testing 🔧

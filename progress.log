@@ -3,7 +3,82 @@
 **Project:** Log Anomaly Detection Thesis - Unified Methodology
 **Student:** Ruby Nguyen
 **Started:** 2026-11-25
-**Last Updated:** 2026-12-01 09:50
+**Last Updated:** 2026-12-01 11:45
+
+---
+
+## 2026-12-01 11:45 - Fix Notebook 02: LogFormer File Format
+**Hành động:** Sửa notebook 02 để tạo đúng file format cho LogFormer
+**Vấn đề:**
+- LogFormer cần: `BGL_training.npz`, `HDFS_training.npz` (và `_testing.npz`)
+- Notebook tạo: `bgl_unified.npz`, `hdfs_unified.npz`
+- Keys sai: `x_train`, `sessions_train` thay vì `x`, `y`
+**Fix đã thực hiện:**
+- Modified: notebooks/02_logformer_benchmark.ipynb
+- Created: scripts/update_notebook_02_fix.py
+- Created: notebooks/FIX_LOGFORMER_20261201.md
+**Thay đổi:**
+1. Tạo 4 files riêng biệt:
+   - `HDFS_training.npz` / `HDFS_testing.npz`
+   - `BGL_training.npz` / `BGL_testing.npz`
+2. Merge train+val cho training files (LogFormer có early stopping)
+3. Dùng keys đúng: `x` và `y`
+**Trạng thái:** ✅ Fix hoàn thành
+**Tiếp theo:** User re-run notebook 02 trên Kaggle
+
+---
+
+## 2026-12-01 11:18 - Tìm Thấy Root Cause: Data Leakage Do Split Sai
+**Hành động:** Fix preprocessing script để split theo Block IDs
+**Root Cause Xác Định:**
+- **241 samples overlap** giữa Train và Test ❌
+- Nguyên nhân: stratified_split() split theo **row indices** thay vì **Block IDs**
+- Hậu quả: Cùng Block ID xuất hiện ở cả train và test → Data leakage
+- Kết quả: F1=1.0 (99.99% accuracy) do model đã "thấy" test data
+**Fix đã thực hiện:**
+- Modified: scripts/preprocess_hdfs_unified.py
+- Thay đổi stratified_split() để:
+  1. Group theo unique Block IDs
+  2. Split Block IDs (không phải rows)
+  3. Tạo train/test masks dựa trên Block ID sets
+  4. Đảm bảo KHÔNG có Block ID nào overlap
+**Code logic mới:**
+```python
+# Split unique Block IDs, not rows
+unique_ids = np.unique(ids)
+# Get label for each block
+# Split block IDs into train/test
+# Create masks: train_mask = [bid in train_block_ids]
+```
+**Trạng thái:** ✅ Fix hoàn thành
+**Tiếp theo:** 
+1. User chạy lại preprocess script trên local
+2. Upload dataset mới lên Kaggle
+3. Re-run notebook với data sạch
+4. Kỳ vọng: F1 ~0.996-0.997 (đúng như paper)
+
+---
+
+## 2026-12-01 10:59 - Phát Hiện Vấn Đề: F1=1.0 Bất Thường
+**Hành động:** Yêu cầu user kiểm tra data integrity
+**Vấn đề:**
+- Kết quả: F1=1.0000 (100% perfect) cho cả KNN, DT, SLFN
+- Paper báo cáo: F1~0.996-0.997
+- Chênh lệch: 0.3-0.4% (rất bất thường)
+**Nguyên nhân khả dĩ:**
+1. Data leakage: Train và Test có overlap
+2. Test set quá nhỏ hoặc quá dễ
+3. Bug trong evaluation code
+4. NaN fill (0.0) tạo pattern giả tạo khiến model học được
+5. drop_duplicate() loại bỏ quá nhiều samples
+**Hành động yêu cầu user:**
+1. Thêm Data Integrity Check cell SAU cell NaN Handling
+2. Check train-test overlap bằng hash
+3. Check test set size và anomaly ratio
+4. Manual check FP/FN counts
+5. Gửi kết quả để phân tích
+**Trạng thái:** ⏳ Chờ user kiểm tra
+**Tiếp theo:** Phân tích kết quả check và xác định root cause
 
 ---
 

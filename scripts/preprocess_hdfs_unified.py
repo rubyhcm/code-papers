@@ -28,37 +28,51 @@ OUTPUT_DIR = 'data/splits'
 SEED = 42
 
 def stratified_split(X, y, ids, test_size=0.2, random_state=42):
-    """Simple stratified split without sklearn"""
+    """Stratified split by UNIQUE Block IDs (not rows)"""
     np.random.seed(random_state)
     
-    # Get indices for each class
-    normal_idx = np.where(y == 0)[0]
-    anomaly_idx = np.where(y == 1)[0]
+    # Group by Block ID and get labels
+    unique_ids = np.unique(ids)
+    
+    # Get label for each unique block (take majority vote if block appears multiple times)
+    id_labels = {}
+    for block_id in unique_ids:
+        block_mask = (ids == block_id)
+        # Take majority label for this block
+        block_label = int(y[block_mask].mean() > 0.5)
+        id_labels[block_id] = block_label
+    
+    # Separate normal and anomaly block IDs
+    normal_ids = [bid for bid, label in id_labels.items() if label == 0]
+    anomaly_ids = [bid for bid, label in id_labels.items() if label == 1]
+    
+    normal_ids = np.array(normal_ids)
+    anomaly_ids = np.array(anomaly_ids)
     
     # Shuffle each class
-    np.random.shuffle(normal_idx)
-    np.random.shuffle(anomaly_idx)
+    np.random.shuffle(normal_ids)
+    np.random.shuffle(anomaly_ids)
     
     # Split each class
-    n_test_normal = int(len(normal_idx) * test_size)
-    n_test_anomaly = int(len(anomaly_idx) * test_size)
+    n_test_normal = int(len(normal_ids) * test_size)
+    n_test_anomaly = int(len(anomaly_ids) * test_size)
     
-    test_idx = np.concatenate([
-        normal_idx[:n_test_normal],
-        anomaly_idx[:n_test_anomaly]
-    ])
-    train_idx = np.concatenate([
-        normal_idx[n_test_normal:],
-        anomaly_idx[n_test_anomaly:]
-    ])
+    test_block_ids = set(list(normal_ids[:n_test_normal]) + list(anomaly_ids[:n_test_anomaly]))
+    train_block_ids = set(list(normal_ids[n_test_normal:]) + list(anomaly_ids[n_test_anomaly:]))
     
-    # Shuffle combined sets
-    np.random.shuffle(test_idx)
-    np.random.shuffle(train_idx)
+    # Create train/test masks based on block IDs
+    train_mask = np.array([bid in train_block_ids for bid in ids])
+    test_mask = np.array([bid in test_block_ids for bid in ids])
     
-    return (X[train_idx], X[test_idx], 
-            y[train_idx], y[test_idx],
-            ids[train_idx], ids[test_idx])
+    # Extract rows
+    X_train = X[train_mask]
+    X_test = X[test_mask]
+    y_train = y[train_mask]
+    y_test = y[test_mask]
+    ids_train = ids[train_mask]
+    ids_test = ids[test_mask]
+    
+    return (X_train, X_test, y_train, y_test, ids_train, ids_test)
 
 def verify_file(path):
     """Check if file exists and print size"""
