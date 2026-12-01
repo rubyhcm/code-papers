@@ -9,3 +9,7 @@ LightAD/datasets/splited_datasets/
 LightAD/datasets/original_datasets/
 
 # Symlinks to raw data already ignored
+data/splits/bgl_split.npz
+data/splits/hdfs_split.npz
+data/.DS_Store
+progress.log

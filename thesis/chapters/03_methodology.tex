@@ -395,57 +395,102 @@ Output: {
     \item Template dictionaries với frequencies
 \end{itemize}
 
-\subsubsection{Step 3: Data Splitting}
+\subsubsection{Step 3: Data Splitting (Unified Protocol)}
 
-\textbf{Ratio:} 80\% training, 10\% validation, 10\% test
+\textbf{Overview:} Để đảm bảo so sánh công bằng giữa 3 phương pháp, chúng tôi xây dựng giao thức chia dữ liệu thống nhất (unified data splitting protocol) với validation set độc lập cho hyperparameter tuning và test set đồng nhất cho đánh giá cuối cùng.
 
-\textbf{Strategy:} Khác nhau cho mỗi dataset để tránh data leakage và ensure temporal validity.
+\textbf{Split Ratios:}
+\begin{itemize}
+    \item \textbf{HDFS\_v1:} 80/10/10 (train/validation/test) - Stratified random
+    \item \textbf{BGL:} 70/15/15 (train/validation/test) - Chronological order
+\end{itemize}
 
-\paragraph{HDFS\_v1: Block-based Splitting}
+\paragraph{HDFS\_v1: Block-based Stratified Splitting}
 
+\textbf{Concrete Numbers:}
+\begin{itemize}
+    \item \textbf{Total:} 575,061 blocks
+    \item \textbf{Train:} 460,050 blocks (80\%) - 13,471 anomalies (2.93\%)
+    \item \textbf{Validation:} 57,506 blocks (10\%) - 1,684 anomalies (2.93\%)
+    \item \textbf{Test:} 57,505 blocks (10\%) - 1,683 anomalies (2.93\%)
+    \item \textbf{Seed:} 42 (fixed for reproducibility)
+\end{itemize}
+
+\textbf{Strategy:}
 \begin{itemize}
     \item \textbf{Grouping:} Mỗi block ID là một session
     \item \textbf{Label:} Block anomalous nếu bất kỳ log nào trong block là anomalous
-    \item \textbf{Splitting:} Stratified split theo label (giữ anomaly ratio)
-    \item \textbf{Rationale:} Tránh leakage - logs từ cùng block không được tách ra train/test
+    \item \textbf{Splitting:} Stratified split theo label để bảo toàn anomaly ratio
+    \item \textbf{Rationale:} Tránh leakage - logs từ cùng block không được tách ra train/val/test
 \end{itemize}
 
 \textbf{Algorithm:}
 \begin{verbatim}
-1. Group logs by BlockId
+1. Group logs by BlockId → 575,061 unique blocks
 2. Aggregate label: Block anomalous if max(log labels) = 1
-3. Stratified split by block label:
-   - Train: 80% blocks (stratified)
-   - Val: 10% blocks (stratified)
-   - Test: 10% blocks (stratified)
+3. Stratified split by block label (seed=42):
+   - Train: 460,050 blocks (80%, preserve 2.93% anomaly rate)
+   - Val:    57,506 blocks (10%, preserve 2.93% anomaly rate)
+   - Test:   57,505 blocks (10%, preserve 2.93% anomaly rate)
+4. Verify no block ID overlap between splits
 \end{verbatim}
 
-\paragraph{BGL: Chronological Splitting}
+\paragraph{BGL: Chronological Window Splitting}
 
+\textbf{Concrete Numbers:}
 \begin{itemize}
-    \item \textbf{Grouping:} Sliding window (20 consecutive logs)
-    \item \textbf{Label:} Window anomalous nếu bất kỳ log nào bất thường
-    \item \textbf{Splitting:} Chronological (first 80\% → train, next 10\% → val, last 10\% → test)
-    \item \textbf{Rationale:} Preserve temporal order, test on future data (realistic deployment)
+    \item \textbf{Total:} 86,419 windows (20s window, 10s step)
+    \item \textbf{Train:} 60,493 windows (70\%) - 5,355 anomalies (8.85\%)
+    \item \textbf{Validation:} 12,963 windows (15\%) - 788 anomalies (6.08\%)
+    \item \textbf{Test:} 12,963 windows (15\%) - 662 anomalies (5.11\%)
+    \item \textbf{Time range:} 2005-06-03 to 2006-01-04
+\end{itemize}
+
+\textbf{Strategy:}
+\begin{itemize}
+    \item \textbf{Grouping:} Sliding window (20 seconds window, 10 seconds step)
+    \item \textbf{Label:} Window anomalous nếu bất kỳ log nào trong window là anomalous
+    \item \textbf{Splitting:} Chronological order (first 70\% → train, next 15\% → val, last 15\% → test)
+    \item \textbf{Rationale:} Preserve temporal order, test on future data (realistic deployment scenario)
 \end{itemize}
 
 \textbf{Algorithm:}
 \begin{verbatim}
 1. Sort logs by timestamp
-2. Create sliding windows (size=20, step=10)
-3. Label window: Anomalous if any(log labels) = 1
+2. Create sliding windows (size=20s, step=10s) → 86,419 windows
+3. Label window: Anomalous if any(log labels in window) = 1
 4. Chronological split:
-   - Train: Windows 0 to 80%
-   - Val: Windows 80% to 90%
-   - Test: Windows 90% to 100%
+   - Train: Windows at timestamps [0% to 70%]
+   - Val:   Windows at timestamps [70% to 85%]
+   - Test:  Windows at timestamps [85% to 100%]
+5. Verify chronological order preserved
 \end{verbatim}
 
-\textbf{Verification:}
+\textbf{Verification (Both Datasets):}
 \begin{itemize}
     \item Check no overlap between train/val/test
-    \item Verify anomaly rates similar across splits (±2\%)
-    \item Document split statistics
+    \item Verify anomaly rates are reasonable
+    \item Document metadata: seed, split date, sizes
+    \item Save splits as .npz files for reuse
 \end{itemize}
+
+\textbf{Rationale for Different Ratios:}
+\begin{itemize}
+    \item HDFS: 80/10/10 vì dataset lớn hơn (575K blocks), 10\% validation đủ
+    \item BGL: 70/15/15 vì dataset nhỏ hơn (86K windows), cần 15\% validation cho đủ samples
+\end{itemize}
+
+\textbf{Validation Set Usage:}
+
+Validation set được sử dụng nhất quán cho tuning trong cả 3 phương pháp:
+
+\begin{itemize}
+    \item \textbf{LightAD:} Tune decision threshold để maximize F1-score trên validation set
+    \item \textbf{LogFormer:} Early stopping based on validation loss; tune adapter learning rate
+    \item \textbf{LogRAG:} Tune anomaly score threshold trên validation set sau khi DeepSVDD training
+\end{itemize}
+
+\textbf{Test Set Sanctity:} Test set chỉ được sử dụng một lần duy nhất sau khi tất cả tuning decisions đã được finalized trên validation set. Điều này đảm bảo test results phản ánh true generalization performance.
 
 \subsubsection{Step 4: Model Training}
 
