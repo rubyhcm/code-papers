@@ -7,6 +7,64 @@
 
 ---
 
+## 2026-12-01 10:42 - Sửa Lỗi KNN drop_duplicate() Trong LightAD
+**Hành động:** Fix lỗi ValueError khi chạy KNN trên Kaggle
+**Files:**
+- Modified: LightAD/models/classifiers.py
+**Vấn đề:**
+- Lỗi: "ValueError: The truth value of an array with more than one element is ambiguous"
+- Nguyên nhân: Hàm drop_duplicate() dùng `if x not in data_eli` không hoạt động với numpy arrays
+- Cell lỗi: KNN training trong notebook 01
+**Giải pháp:**
+- Thay thế logic so sánh list bằng numpy.unique() để xử lý arrays đúng cách
+- Fix prediction loop dùng x.tobytes() thay vì str(x) để cache predictions
+**Code changes:**
+1. drop_duplicate(): Dùng np.unique(data_array, axis=0, return_index=True)
+2. Prediction loop: Dùng x.tobytes() cho dict key
+**Trạng thái:** ✅ Hoàn thành - Cần user commit & push
+**Tiếp theo:** 
+1. User commit changes: git add + commit + push
+2. Trên Kaggle: Re-run cell clone repo (sẽ git pull code mới)
+3. Re-run notebook từ đầu
+
+---
+
+## 2026-12-01 10:37 - Sửa Lại Đường Dẫn Dataset (Lần Cuối)
+**Hành động:** Cập nhật đường dẫn chính xác sau khi user test trên Kaggle
+**Files:**
+- Modified: notebooks/01_lightad_benchmark.ipynb
+- Modified: notebooks/02_logformer_benchmark.ipynb
+- Modified: notebooks/03_lograg_benchmark.ipynb
+**Đường dẫn ĐÚNG:**
+- `/kaggle/input/datasets/jameshcm/benchmark-protocol-v1/splits/hdfs_split.npz` ✅
+- `/kaggle/input/datasets/jameshcm/benchmark-protocol-v1/splits/bgl_split.npz` ✅
+**Vấn đề đã giải quyết:**
+1. Dataset URL: jameshcm/benchmark-protocol-v1 (dấu gạch ngang `-`)
+2. Path trong Kaggle: /kaggle/input/datasets/jameshcm/benchmark-protocol-v1/
+3. Files nằm trong subfolder splits/
+4. Files đã verify: hdfs_split.npz (86 MB), bgl_split.npz (271 MB)
+**Trạng thái:** ✅ Hoàn thành - Đường dẫn đã CHÍNH XÁC 100%
+**Tiếp theo:** User copy notebook content và RUN ALL trên Kaggle
+
+---
+
+## 2026-12-01 10:10 - Cập Nhật Đường Dẫn Dataset Trong Notebooks
+**Hành động:** Cập nhật paths trong 3 notebooks theo dataset thực tế của user
+**Files:**
+- Modified: notebooks/01_lightad_benchmark.ipynb
+- Modified: notebooks/02_logformer_benchmark.ipynb
+- Modified: notebooks/03_lograg_benchmark.ipynb
+**Thay đổi:**
+- OLD: `/kaggle/input/unified-splits/hdfs_split.npz`
+- NEW: `/kaggle/input/benchmark_protocol_v1/splits/hdfs_split.npz`
+- OLD: `/kaggle/input/unified-splits/bgl_split.npz`
+- NEW: `/kaggle/input/benchmark_protocol_v1/splits/bgl_split.npz`
+**Lý do:** User đã upload dataset với tên `benchmark_protocol_v1` thay vì `unified-splits`
+**Trạng thái:** ✅ Hoàn thành - Cả 3 notebooks đã được cập nhật
+**Tiếp theo:** User chạy Notebook 01 trên Kaggle để test
+
+---
+
 ## 2026-12-01 09:56 - Thêm Quy Tắc: Đồng Bộ Thesis Chapters
 **Hành động:** Cập nhật WORKING_RULES.md thêm yêu cầu đồng bộ luận văn
 **Files:**

@@ -24,13 +24,13 @@ def decision_tree(train_data, testing_data, train_labels, **params_dict):
 def KNN(train_data, testing_data, train_labels, **params_dict):
 
 	def drop_duplicate(data, labels):
-		data_eli = []
-		label_eli = []
-		for idx, x in enumerate(data):
-			if x not in data_eli:
-				data_eli.append(x)
-				label_eli.append(labels[idx])
-		return data_eli, label_eli	
+		# Fix: Use numpy operations for array comparison
+		import numpy as np
+		data_array = np.array(data)
+		unique_data, unique_indices = np.unique(data_array, axis=0, return_index=True)
+		unique_labels = labels[unique_indices]
+		return unique_data, unique_labels
+	
 	start_time = time.time()
 	train_data, train_labels_new = drop_duplicate(train_data, train_labels)
 
@@ -42,15 +42,17 @@ def KNN(train_data, testing_data, train_labels, **params_dict):
 	train_time = end_time-start_time
 
 	start_time = time.time()
+	# Fix: Use numpy operations for caching predictions
 	prediction = []
 	pre_dict = {}
 	for idx, x in enumerate(testing_data):
-		if str(x) not in pre_dict.keys():
-			temp_prediction = list(clf.predict([x]))[0]
-			pre_dict[str(x)] = temp_prediction
+		x_key = x.tobytes() if hasattr(x, 'tobytes') else str(x)
+		if x_key not in pre_dict:
+			temp_prediction = clf.predict([x])[0]
+			pre_dict[x_key] = temp_prediction
 			prediction.append(temp_prediction)
 		else:
-			prediction.append(pre_dict[str(x)])
+			prediction.append(pre_dict[x_key])
 	end_time = time.time()
 	infer_time = end_time-start_time	
 	return prediction, train_time, infer_time

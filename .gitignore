@@ -13,3 +13,4 @@ data/splits/bgl_split.npz
 data/splits/hdfs_split.npz
 data/.DS_Store
 progress.log
+.DS_Store
