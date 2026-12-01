@@ -44,7 +44,8 @@ bgl_train = os.path.join(LOGFORMER_DIR, 'preprocessed_data', 'BGL_training.npz')
 bgl_test = os.path.join(LOGFORMER_DIR, 'preprocessed_data', 'BGL_testing.npz')
 
 # Merge train and val
-sessions_train_full = np.vstack([bgl_data['sessions_train'], bgl_data['sessions_val']])
+# Note: BGL sessions are object arrays (variable length), use concatenate not vstack
+sessions_train_full = np.concatenate([bgl_data['sessions_train'], bgl_data['sessions_val']])
 y_train_bgl_full = np.concatenate([bgl_data['y_train'], bgl_data['y_val']])
 
 np.savez(bgl_train,

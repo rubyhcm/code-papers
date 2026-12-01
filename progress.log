@@ -3,7 +3,33 @@
 **Project:** Log Anomaly Detection Thesis - Unified Methodology
 **Student:** Ruby Nguyen
 **Started:** 2026-11-25
-**Last Updated:** 2026-12-01 11:45
+**Last Updated:** 2026-12-01 11:55
+
+---
+
+## 2026-12-01 11:55 - Fix ValueError: BGL Object Array Merge
+**Hành động:** Sửa np.vstack() thành np.concatenate() cho BGL sessions
+**Vấn đề:**
+- ValueError: dimension mismatch khi merge BGL sessions
+- `sessions_train` shape: (60493,), `sessions_val` shape: (12963,)
+- Error: `vstack()` expects 2D arrays with matching columns
+**Root Cause:**
+- BGL sessions là `dtype=object` (mỗi session có độ dài khác nhau)
+- `vstack()` cần uniform dimensions, nhưng object arrays không có
+**Fix đã thực hiện:**
+- Modified: notebooks/02_logformer_benchmark.ipynb
+- Changed: `np.vstack()` → `np.concatenate()` cho BGL
+- Keep: `np.vstack()` cho HDFS (2D arrays với fixed shape)
+**Code:**
+```python
+# HDFS: vstack OK (2D arrays)
+X_train_full = np.vstack([X_train, X_val])
+
+# BGL: concatenate (1D object arrays)
+sessions_train_full = np.concatenate([sessions_train, sessions_val])
+```
+**Trạng thái:** ✅ Fix hoàn thành
+**Tiếp theo:** User re-run notebook 02 cell đó
 
 ---
 
