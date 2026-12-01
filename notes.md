@@ -231,3 +231,43 @@ Trong 6 phương pháp, có 2 phương pháp có cơ chế giải thích nội t
    - Nếu hệ thống hay cập nhật code (nhiều template mới) → Không nên chọn LightAD/SemPCA vì sẽ bị dội bom cảnh báo giả (FP).
    - Nếu cần khoanh vùng nhanh dòng log gây lỗi → Nên chọn Logs2Graph.
    - Nếu cần tóm tắt sự cố bằng tiếng người cho đội trực ban → Cân nhắc LogRAG (chấp nhận chi phí API).
+
+---
+
+🎉 KẾT LUẬN
+
+✅ VERIFIED - CÓ DÙNG CHUNG!
+
+Cả 3 notebooks:
+
+1. ✅ Dùng CÙNG preprocessing pipeline (stages 1-3)
+2. ✅ Load từ CÙNG unified split files
+3. ✅ Test trên CÙNG test set
+4. ✅ Format dữ liệu GIỐNG NHAU
+5. ⚠️ Chỉ vectorization khác nhau (expected)
+
+→ SO SÁNH CÔNG BẰNG ĐƯỢC ĐẢM BẢO! 🎯
+
+Điều quan trọng
+
+Stages 1-3 (Parsing → Grouping → Splitting):
+
+- ✅ THỐNG NHẤT cho cả 3 methods
+- ✅ Cùng test set
+- ✅ Reproducible (seed=42)
+
+Stage 4 (Vectorization):
+
+- ⚠️ Khác nhau theo method (BY DESIGN)
+- ✅ Mỗi method dùng representation phù hợp
+- ✅ Vẫn fair vì cùng bắt đầu từ sessions giống nhau
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+TÓM LẠI:
+
+- ✅ CÓ, cả 3 notebooks dùng CHUNG preprocessing
+- ✅ Stages 1-3 thống nhất → Same test set → Fair comparison
+- ✅ Stage 4 khác nhau → Expected and reasonable
+- ✅ Đã verify bằng automated code analysis
+- ✅ Documentation chi tiết đã tạo

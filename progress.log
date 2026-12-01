@@ -748,3 +748,347 @@ Confidence: ✅ HIGH - All known issues resolved
 
 **Status:** Thesis making good progress, ready for more experimental results 📚
 
+
+
+---
+## 2026-12-01 15:08-15:12 - Notebook 01 BGL Loading Fix
+
+### Issue
+
+**Error on Kaggle:** `NameError: name 'BGL_LOG' is not defined`
+
+**Root cause:**
+- User running old version of notebook on Kaggle
+- Old version: Manual BGL.log parsing (uses BGL_LOG variable)
+- New version: Unified split loading (uses BGL_SPLIT)
+- Kaggle not updated after local fixes
+
+### Investigation
+
+```bash
+✅ Local notebook: No BGL_LOG references
+✅ Local notebook: BGL_SPLIT properly defined
+✅ Local notebook: load_unified_split(BGL_SPLIT) used
+```
+
+**Additional issue:** 95 line breaks missing (from previous fix script)
+
+### Fixes Applied
+
+1. ✅ **Line breaks fixed** - 95 lines corrected
+2. ✅ **BGL loading verified** - Uses unified split (already correct)
+3. ✅ **Documentation created** - `NOTEBOOK_01_BGL_FIX.md`
+
+### Action Required
+
+⚠️ **User must re-upload notebook 01 to Kaggle**
+
+**Steps:**
+1. Go to https://www.kaggle.com/code/jameshcm/01-lightad-benchmark
+2. Edit → Import Notebook
+3. Upload local `notebooks/01_lightad_benchmark.ipynb`
+4. Run from scratch
+
+**Expected output:**
+- Cell 14: "Loading BGL from unified split..."
+- Train: 43,292 windows | Val: 9,276 | Test: 9,278
+- Vocab: 267,886 event templates
+
+### Files Modified
+
+- ✅ `notebooks/01_lightad_benchmark.ipynb` - Line breaks fixed (95 lines)
+- ✅ `NOTEBOOK_01_BGL_FIX.md` - Documentation
+
+**Status:** Waiting for user to re-upload to Kaggle 📤
+
+
+
+---
+## 2026-12-01 15:12-15:21 - Notebooks Raw Data Cleanup
+
+### Investigation
+
+Checked if notebooks 02 & 03 have same BGL_LOG issue as notebook 01.
+
+**Findings:**
+
+| Notebook | HDFS_LOG | HDFS_LABEL | BGL_LOG | Used? |
+|----------|----------|------------|---------|-------|
+| **01** | ❌ No | ❌ No | ❌ No | ✅ Uses unified splits |
+| **02** | ❌ Had | ❌ Had | ❌ Had | ❌ Defined but unused |
+| **03** | ❌ No | ❌ No | ❌ Had | ❌ Defined but unused |
+
+**Problem:** Notebooks 02 & 03 had leftover raw data file references:
+- Defined variables: HDFS_LOG, HDFS_LABEL, BGL_LOG
+- Used in symlink cell (notebook 02 only)
+- **BUT:** Actually use unified splits for training
+- **Result:** Confusing, unnecessary, would fail on Kaggle
+
+### Fixes Applied
+
+**Notebook 02:**
+- ✅ Removed Cell 3: HDFS_LOG, HDFS_LABEL, BGL_LOG definitions (3 lines)
+- ✅ Removed Cell 9: Symlink creation code (6 lines)
+- **Rationale:** LogFormer uses unified splits, no raw parsing needed
+
+**Notebook 03:**
+- ✅ Removed Cell 3: BGL_LOG definition (1 line)
+- **Rationale:** LogRAG uses unified splits, no raw parsing needed
+
+**Notebook 01:**
+- ✅ No changes (already clean from previous session)
+
+### Why Removed?
+
+**Unified preprocessing workflow:**
+```
+Unified splits (.npz files)
+  → Already parsed ✅
+  → Already grouped ✅
+  → Already split ✅
+  → Load directly with load_unified_split()
+  → Train models
+```
+
+**No need for:**
+- Raw log files (HDFS.log, BGL.log)
+- Label files (anomaly_label.csv)
+- Symlink creation
+- Drain parsing
+- Session grouping
+
+### Verification
+
+```bash
+✅ grep "HDFS_LOG" notebooks/*.ipynb    → 0 matches
+✅ grep "HDFS_LABEL" notebooks/*.ipynb  → 0 matches
+✅ grep "BGL_LOG" notebooks/*.ipynb     → 0 matches
+✅ All notebooks use load_unified_split()
+✅ Line breaks verified
+```
+
+### Impact
+
+**Kaggle datasets needed:**
+- **Before:** 3 datasets (unified splits + hdfs-raw + bgl-raw)
+- **After:** 1 dataset (unified splits only) ✅
+
+**Simpler, faster, cleaner!**
+
+### Files Modified
+
+- ✅ `notebooks/02_logformer_benchmark.ipynb` - 2 cells cleaned
+- ✅ `notebooks/03_lograg_benchmark.ipynb` - 1 cell cleaned
+- ✅ `NOTEBOOKS_RAW_DATA_CLEANUP.md` - Comprehensive documentation
+
+### Action Required
+
+⚠️ **User must re-upload ALL 3 notebooks to Kaggle:**
+
+1. Notebook 01 - Fix BGL_LOG issue (previous session)
+2. Notebook 02 - Remove raw data refs (this session)
+3. Notebook 03 - Remove BGL_LOG (this session)
+
+**All local notebooks are now clean and ready!** 📤
+
+
+
+---
+## 2026-12-01 15:16-15:26 - Unified Preprocessing Verification
+
+### Request
+
+User asked to verify that all 3 notebooks use the same data preprocessing for both HDFS and BGL datasets.
+
+### Comprehensive Verification Performed
+
+**Automated checks:**
+1. ✅ Code analysis of all 3 notebooks
+2. ✅ Function definition inspection
+3. ✅ Data loading pattern verification
+4. ✅ Old approach detection (should be absent)
+5. ✅ Unified split file structure inspection
+
+### Results
+
+**Notebook Analysis:**
+
+| Notebook | Unified Split? | Old Approach? | Verdict |
+|----------|----------------|---------------|---------|
+| **01 (LightAD)** | ✅ YES | ❌ NO | ✅ PASS |
+| **02 (LogFormer)** | ✅ YES | ❌ NO | ✅ PASS |
+| **03 (LogRAG)** | ✅ YES | ❌ NO | ✅ PASS |
+
+**All 3 notebooks:**
+- ✅ Use identical `load_unified_split()` function
+- ✅ Load from HDFS_SPLIT and/or BGL_SPLIT
+- ✅ Same session dict format
+- ✅ Same data access pattern
+- ✅ No Drain parsing (already done)
+- ✅ No raw log parsing (HDFS.log, BGL.log)
+- ✅ No raw data file references
+
+**Data Format Consistency:**
+
+**Session Dict (HDFS):**
+```python
+{
+    'SessionId': 'blk_-2917369338813611494',
+    'EventSequence': ['[*]Receiving block[*]...', ...],
+    'EventIds': ['E5', 'E5', 'E22', ...],
+    'Label': 0,  # 0=normal, 1=anomaly
+    'NumEvents': 19
+}
+```
+
+**Session Dict (BGL):**
+```python
+{
+    'SessionId': 'window_0',
+    'StartTime': '2005-06-03 15:42:50',
+    'EndTime': '2005-06-03 15:43:10',
+    'EventSequence': ['instruction cache parity error...', ...],
+    'EventIds': ['E_5380', 'E_5380', ...],
+    'Label': 0,
+    'NumEvents': 64
+}
+```
+
+**Unified Across All Methods:**
+
+| Stage | Description | Unified? |
+|-------|-------------|----------|
+| **1. Parsing** | Drain (depth=4, st=0.5) | ✅ YES |
+| **2. Grouping** | Block-based (HDFS), 20s window (BGL) | ✅ YES |
+| **3. Splitting** | 80/10/10 or 70/15/15, seed=42 | ✅ YES |
+| **4. Vectorization** | Count/Token/Embedding | ⚠️ Method-specific (by design) |
+
+**Test Sets:** Identical for all methods ✅
+
+### Conclusion
+
+✅ **VERIFIED:** All 3 notebooks use **IDENTICAL** unified preprocessing
+
+**What's unified (Stages 1-3):**
+- Same parsing (Drain)
+- Same grouping strategy
+- Same splitting (seed=42)
+- **Same test set** → Fair comparison guaranteed!
+
+**What's method-specific (Stage 4):**
+- LightAD: Count vector
+- LogFormer: Token sequences
+- LogRAG: Dense embeddings
+- **This is expected and intentional**
+
+### Documentation
+
+- ✅ `UNIFIED_PREPROCESSING_VERIFICATION.md` (384 lines)
+  - Comprehensive verification report
+  - Code analysis results
+  - Data format details
+  - Fair comparison guarantee
+
+**Status:** All notebooks verified and ready for fair comparison! 🎯
+
+
+
+---
+## 2026-12-01 15:24-15:34 - Notebook 03 LangChain Fix
+
+### Issue
+
+User encountered error running Notebook 03 on Kaggle:
+```
+ModuleNotFoundError: No module named 'langchain.prompts'
+```
+
+Plus syntax warnings (non-critical):
+```
+SyntaxWarning: invalid escape sequence '\p'
+SyntaxWarning: invalid escape sequence '\]'
+```
+
+### Root Cause
+
+**LangChain version mismatch:**
+- Notebook installed langchain **without version pinning**
+- LogRAG requires **langchain==0.2.14** (specific version)
+- Kaggle may install latest (0.3.x) which has breaking changes
+- Module structure different between versions
+
+**From LogRAG requirements.txt:**
+```
+langchain==0.2.14
+langchain_community==0.2.12
+langchain_openai==0.1.22
+openai==1.42.0
+```
+
+### Fix Applied
+
+**Updated Cell 2 (Dependencies):**
+
+**Before:**
+```python
+!pip install -q langchain langchain-community langchain-openai
+!pip install -q faiss-cpu openai
+```
+
+**After:**
+```python
+# LangChain stack with pinned versions (critical for compatibility)
+!pip install -q langchain==0.2.14 langchain-community==0.2.12 langchain-openai==0.1.22
+
+# Vector store and OpenAI
+!pip install -q faiss-cpu openai==1.42.0
+```
+
+**Key changes:**
+- ✅ Pinned langchain versions from requirements.txt
+- ✅ Pinned openai version
+- ✅ Added comments explaining why
+
+### Why Critical?
+
+**LangChain 0.2.x → 0.3.x breaking changes:**
+```python
+# 0.2.x (LogRAG expects)
+from langchain.prompts import PromptTemplate  ✅
+
+# 0.3.x (different structure)
+from langchain_core.prompts import PromptTemplate  ⚠️
+```
+
+Without pinning → Imports fail!
+
+### Syntax Warnings
+
+**Location:** LogRAG source code (`deepSVDD.py`, `bgl.py`)
+
+**Cause:**
+```python
+# Missing 'r' prefix for raw strings
+s = re.sub('\]|\[|\)', ' ', s)  # Should be r'\]|\[|\)'
+```
+
+**Impact:** ⚠️ **Warnings only** - code still works
+
+**Action:** Ignore for now (out of scope, would need LogRAG repo fix)
+
+### Files Modified
+
+- ✅ `notebooks/03_lograg_benchmark.ipynb` - Cell 2 (pinned versions)
+- ✅ `NOTEBOOK_03_LANGCHAIN_FIX.md` - Documentation (297 lines)
+
+### Action Required
+
+⚠️ **User must re-upload Notebook 03 to Kaggle** with pinned versions
+
+**Expected after fix:**
+- ✅ Cell 2: "Dependencies installed with pinned versions."
+- ✅ Cell 7: No ModuleNotFoundError
+- ⚠️ May see escape sequence warnings (OK, ignore)
+
+**Status:** Local fixed, awaiting Kaggle re-upload 📦
+
